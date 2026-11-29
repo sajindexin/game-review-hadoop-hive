@@ -341,7 +341,7 @@ const navItems = [
           <button v-if="!resetDisabled" class="chip chip-clear" @click="reset">重置</button>
         </div>
         <div id="scopeNote" class="nlp-scope">
-          <GameArtwork v-if="scopeGame" class="scope-game-art" :appid="scopeGame.appid" :name="scopeGame.name" eager />
+          <GameArtwork v-if="scopeGame" class="scope-game-art" :appid="scopeGame.appid" :name="scopeGame.name" :patch-id="patch" eager />
           <span class="scope-label">当前口径</span>{{ scopeText }}
           <span class="scope-sep"></span>语种：{{ LANG_CN[lang] }}
           <span class="scope-sep"></span>命中 {{ fmtInt(totalHits) }} 条
@@ -479,7 +479,7 @@ const navItems = [
                 </td>
                 <td class="muted small">
                   <span class="game-name-with-art">
-                    <GameArtwork class="game-thumb" :appid="r.appid" :name="r.game" />
+                    <GameArtwork class="game-thumb" :appid="r.appid" :name="r.game" :patch-id="r.patch_id" />
                     <span>
                       {{ r.game }}<br />
                       <span class="muted">{{ r.patch_title_zh || r.patch_name }} · {{ fmtDate(r.release_date) }}</span>

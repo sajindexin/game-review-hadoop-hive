@@ -326,7 +326,7 @@ function setTab(key) {
       <!-- 游戏页头 -->
       <section class="game-header">
         <div class="cover">
-          <GameArtwork class="cover-art" :appid="p.appid" :name="p.game" variant="capsule_616x353" eager />
+          <GameArtwork class="cover-art" :appid="p.appid" :name="p.game" :patch-id="p.patch_id" variant="capsule_616x353" eager />
         </div>
 
         <div class="game-info">

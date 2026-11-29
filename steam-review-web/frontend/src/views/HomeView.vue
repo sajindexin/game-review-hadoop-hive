@@ -199,7 +199,7 @@ const sourceLabel = computed(() => {
       <!-- 头图区 -->
       <section class="hero">
         <router-link v-if="latest" class="hero-main" :to="patchLink(latest.patch_id)">
-          <GameArtwork class="art" :appid="latest.appid" :name="latest.game" variant="library_hero" eager />
+          <GameArtwork class="art" :appid="latest.appid" :name="latest.game" :patch-id="latest.patch_id" variant="library_hero" eager />
           <div class="inner">
             <div class="kicker">本周焦点更新</div>
             <h1>{{ latest.title_zh || latest.patch_name }}</h1>
@@ -215,7 +215,7 @@ const sourceLabel = computed(() => {
             class="mini-card"
             :to="patchLink(p.patch_id)"
           >
-            <GameArtwork class="thumb" :appid="p.appid" :name="p.game" eager />
+            <GameArtwork class="thumb" :appid="p.appid" :name="p.game" :patch-id="p.patch_id" eager />
             <span>
               <span class="t">{{ p.title_zh || p.patch_name }}</span>
               <span class="s">{{ p.game }} · {{ fmtDelta(p.delta_pp) }} pp · {{ fmtDate(p.release_date) }}</span>
@@ -325,7 +325,7 @@ const sourceLabel = computed(() => {
               <td class="muted">{{ i + 1 }}</td>
               <td>
                 <span class="game-name-with-art">
-                  <GameArtwork class="game-thumb" :appid="p.appid" :name="p.game" />
+                  <GameArtwork class="game-thumb" :appid="p.appid" :name="p.game" :patch-id="p.patch_id" />
                   <span>{{ p.game }}</span>
                 </span>
               </td>

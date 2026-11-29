@@ -206,6 +206,10 @@ img { border: 0; }
   object-fit: cover;
 }
 
+.game-artwork.is-patch-art img {
+  object-fit: contain;
+}
+
 .game-artwork-fallback {
   position: absolute;
   inset: 0;

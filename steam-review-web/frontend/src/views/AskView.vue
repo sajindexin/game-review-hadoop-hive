@@ -289,7 +289,7 @@ watch(() => route.query.patch, boot)
 
           <div class="side-card">
             <h3>当前上下文</h3>
-            <GameArtwork v-if="p.appid" class="context-game-art" :appid="p.appid" :name="p.game" eager />
+            <GameArtwork v-if="p.appid" class="context-game-art" :appid="p.appid" :name="p.game" :patch-id="p.patch_id" eager />
             <div class="small" style="line-height: 1.9">
               <div v-for="row in ctxRows" :key="row[0]">
                 {{ row[0] }}：<b v-if="row[2]" style="color: #fff">{{ row[1] }}</b

@@ -69,12 +69,15 @@ Vue 3 + Vue Router + Vite，单文件组件写法，源码在 `frontend/src`，�
 | `frontend/src/views/` | 四个页面组件：Home / Patch / Nlp / Ask |
 | `frontend/src/components/` | 公共组件：顶栏、二级导航、页脚、两张 SVG 图表、引文卡片、评测卡片 |
 | `frontend/public/game-art/` | 按 Steam AppID 保存的 12 款游戏官方横幅、封面及宽幅背景图 |
+| `frontend/public/patch-art/` | 按版本 ID 保存的官方更新公告配图 |
 | `frontend/src/lib/` | 纯函数：格式化、配色与封面、图表绘制、问答 HTML 拼装与本地规则引擎 |
 | `frontend/src/api/` | 接口封装，统一处理错误与 404 |
 | `frontend/src/styles/steam.css` | 全局样式（原样迁移，类名未改） |
 | `site/` | `npm run build` 的产物，由 `server.py` 托管，已入库 |
 
 游戏图片来自 Steam 官方 CDN（`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/`），文件名为 `header.jpg`、`capsule_616x353.jpg` 和 `library_hero.jpg`。Vite 构建时将 `public/game-art/` 复制到 `site/game-art/`，页面通过本地路径加载。
+
+26 个版本中的 25 个使用各自的官方更新公告配图，来源见 [patch-artwork.json](frontend/src/lib/patch-artwork.json)。L4D2 的 2021 年 7 月 8 日更新为文字公告，使用游戏封面。Vite 构建时将公告图片复制到 `site/patch-art/`。
 
 路由（history 模式）：
 
@@ -357,7 +360,6 @@ VITE_API_BASE=http://localhost:8080/review-api npm run build
 
 ## 已知限制
 
-- 封面为程序化渐变色块，不含真实游戏美术资源，避免版权与外部依赖。
 - 页面样式模仿 Steam 仅为课程演示，与 Valve 无关。
 - 分语种统计中小语种样本可能只有几十条，页面已提示不宜直接下结论。
 - 「金核桃解锁」「火山地牢」在 1.5 窗口内没有任何评测提及，页面如实显示 0，不做补数。
