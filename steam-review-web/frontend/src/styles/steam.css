@@ -752,6 +752,10 @@ img { border: 0; }
 .chip:hover { background: rgba(103, 193, 245, 0.2); color: #fff; }
 .chip.on { background: rgba(103, 193, 245, 0.28); color: #fff; border-color: rgba(103, 193, 245, 0.5); }
 
+.review-language { background: #16202d; }
+.review-language option { background: #16202d; color: #c6d4df; }
+.review .body { overflow-wrap: anywhere; }
+
 .review {
   display: grid;
   grid-template-columns: 40px 1fr;

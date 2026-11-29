@@ -1,4 +1,4 @@
-"""版本目录、更新统计和复核引文的 Hive 查询。"""
+"""版本目录、更新统计、评测列表和复核引文的 Hive 查询。"""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from .common import ApiError
 
 
 ROUTE = re.compile(
-    r"/api/versions(?:/([A-Za-z0-9][A-Za-z0-9_-]{0,95})(?:/(changes|stats|evidence))?)?/?"
+    r"/api/versions(?:/([A-Za-z0-9][A-Za-z0-9_-]{0,95})(?:/(changes|stats|evidence|reviews))?)?/?"
 )
 ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}")
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,39}")
@@ -25,6 +25,7 @@ QUERY_KEYS = {
     "changes": {"appid", "item_id"},
     "stats": {"appid", "language_group"},
     "evidence": {"appid", "item_id", "language_group", "phase", "limit", "offset"},
+    "reviews": {"appid", "language_group", "phase", "verdict", "limit", "offset"},
 }
 VERSION_COLUMNS = (
     "appid, patch_id, game, patch_name, title_zh, platform, release_date, "
@@ -116,6 +117,11 @@ class VersionAPI:
             raise ApiError(400, "invalid_request", "language_group 格式不正确")
         if phase not in ("all", *PHASES):
             raise ApiError(400, "invalid_request", "phase 应为 all、before、release 或 after")
+        if action == "reviews":
+            verdict = params.get("verdict", "all")
+            if verdict not in ("all", "up", "down"):
+                raise ApiError(400, "invalid_request", "verdict 应为 all、up 或 down")
+            return self._reviews(appid, patch_id, phase, language, verdict, limit, offset)
 
         versions = self._versions(appid, patch_id)
         if patch_id is None:
@@ -228,4 +234,72 @@ class VersionAPI:
         return {
             "source": "hive", "version": version, "phase": phase, "language_group": language,
             "available": len(quotes), "offset": offset, "limit": limit, "quotes": quotes[offset:offset + limit],
+        }
+
+    def _reviews(self, appid, patch_id, phase, language, verdict, limit, offset) -> dict:
+        filters = ["patch_id = %s"]
+        params = [patch_id]
+        if appid is not None:
+            filters.append("appid = %s")
+            params.append(appid)
+        versions = self._rows(
+            "patches", VERSION_COLUMNS, " AND ".join(filters), tuple(params),
+        )
+        if not versions:
+            raise ApiError(404, "version_not_found", "版本不存在")
+        version = versions[0]
+
+        # 版本目录以 UTC 自然日为单位，window_end 包含整天。
+        epoch = date(1970, 1, 1)
+        start = (date.fromisoformat(version["window_start"]) - epoch).days * 86400
+        release = (date.fromisoformat(version["release_date"]) - epoch).days * 86400
+        end = (date.fromisoformat(version["window_end"]) - epoch).days * 86400 + 86400
+        phase_bounds = {
+            "all": (start, end),
+            "before": (start, release),
+            "release": (release, release + 86400),
+            "after": (release + 86400, end),
+        }
+        lower, upper = phase_bounds[phase]
+        filters = ["appid = %s", "created_ts >= %s", "created_ts < %s"]
+        params = [str(version["appid"]), lower, upper]
+        if language == "chinese":
+            filters.append("language_std IN (%s, %s)")
+            params.extend(("zh-Hans", "zh-Hant"))
+        elif language != "all":
+            filters.append("language_std = %s")
+            params.append(language)
+        if verdict != "all":
+            filters.append("voted_up = %s")
+            params.append(verdict == "up")
+        sql = (
+            "SELECT review_id AS review_id, steamid AS steamid, language_std AS language, "
+            "review_text AS text, created_ts AS created_ts, created_at AS created_at, "
+            "voted_up AS voted_up, votes_up AS votes_up, votes_funny AS votes_funny, "
+            "playtime_hours AS playtime_hours FROM game_reviews.reviews_v1 WHERE "
+            + " AND ".join(filters)
+            + " ORDER BY created_ts DESC, review_id DESC LIMIT %s OFFSET %s"
+        )
+        # 多取一行判断是否还有下一页，避免每次翻页再执行一次全窗口 COUNT。
+        rows = self.get_client().query(sql, (*params, limit + 1, offset), max_rows=limit + 1)
+        reviews = []
+        for row in rows[:limit]:
+            timestamp = row["created_ts"]
+            review = {name: _json_value(value) for name, value in row.items() if name != "steamid"}
+            review["phase"] = (
+                "before" if timestamp < release else "release" if timestamp < release + 86400 else "after"
+            )
+            steamid = row["steamid"]
+            review["url"] = (
+                f"https://steamcommunity.com/profiles/{steamid}/recommended/{version['appid']}/"
+                if steamid and re.fullmatch(r"[0-9]{17}", steamid) else ""
+            )
+            reviews.append(review)
+        languages = self._rows("app_languages", "lang_group", "appid = %s", (version["appid"],))
+        return {
+            "source": "hive", "version": version, "phase": phase,
+            "language_group": language, "verdict": verdict,
+            "limit": limit, "offset": offset, "has_more": len(rows) > limit,
+            "available_language_groups": sorted({row["lang_group"] for row in languages}),
+            "reviews": reviews,
         }
