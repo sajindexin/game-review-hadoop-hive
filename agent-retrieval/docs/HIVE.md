@@ -301,3 +301,55 @@ python -m tools.build_from_hive --source hive --out data_hive     # 已拉的语
 | 不改 Agent/Router/API 契约 | ✅ 只加了 `GRA_DATA_DIR` 兜底，接口路径与字段未动 |
 | 不把账号密码写进代码 | ✅ 连接参数全在环境变量，代码里只有库名/表名常量 |
 | 补 `docs/HIVE.md` | ✅ 本文 |
+
+## 12. 合并进共享 Hive（成果回灌）
+
+`build_from_hive.py` 是「从 Hive 读、在本地建索引」。但分工验收要求第 5 部分的成果
+**在共享 Hive 里也能查到**，不能只交一份本地压缩包。因此另有 `tools/merge_into_hive.py`，
+把本模块的构建产物回灌成共享 Hive 表。连接参数与 `hive_service` 完全一致，全部走环境变量。
+
+写入的三张表都在 `game_review_upload` 库，前缀 `gr_agent_qa_*`，**不改动任何既有表**：
+
+| 表 | 内容 |
+|---|---|
+| `gr_agent_qa_delivery` | 交付清单：产物文件、行数、字节数、SHA-256、来源、备注（与 `gr_manifest` 同风格，便于对账） |
+| `gr_agent_qa_meta` | 构建指标：语料/版本/条目/引文数量、编码器、数据源、git 提交号、合并时间 |
+| `gr_agent_qa_topic_stats` | 主题窗口统计明细：`patch_id × language × phase × aspect × sentiment`，供 main 的主题问答入口使用 |
+
+运行（写入前会自行清理同名的旧表，可重复执行）：
+
+```powershell
+$env:HIVE_HOST='hive.hujiayuan.com'; $env:HIVE_PORT='10000'
+$env:HIVE_AUTH='NONE'; $env:HIVE_DATABASE='default'; $env:HIVE_USERNAME='hive'
+python -m tools.merge_into_hive --data data_hive --commit <提交号>
+```
+
+脚本会把行数核对结果写到 `data_hive/hive_merge_receipt.json`。队友复核可直接执行：
+
+```sql
+SHOW TABLES IN game_review_upload LIKE 'gr_agent_qa*';
+SELECT * FROM game_review_upload.gr_agent_qa_delivery;
+SELECT * FROM game_review_upload.gr_agent_qa_meta;
+SELECT COUNT(*) FROM game_review_upload.gr_agent_qa_topic_stats;
+-- 中文 / 英文更新后负面反馈增加最多的方面
+SELECT name, SUM(cnt) AS n FROM game_review_upload.gr_agent_qa_topic_stats
+WHERE language='chinese' AND phase='after' AND sentiment='negative'
+GROUP BY name ORDER BY n DESC LIMIT 5;
+```
+
+> 共享 Hive 上每个写任务（INSERT）需要启动一次 MR，约 4 分钟；脚本按批
+> 合并 VALUES 以减少任务数，每张表先 `DROP` 再 `CREATE` 再写入，因此中断后
+> 重跑是幂等的，不会重复插数据。写语句不做重试（避免「服务端已写入、
+> 客户端以为超时」造成重复），失败即停，下次重跑整表重建。
+>
+> 不要开 `hive.exec.mode.local.auto=true`，该集群没有配置
+> `mapreduce.cluster.local.dir`，本地模式会直接报错。
+>
+> 共享 Hive 由全组共用、HiveServer2 重建后较脆弱。批量写入可能导致服务
+> 暂时不响应，此时用 `tools/merge_when_hive_up.py` 低频守候：每隔 150 秒只做
+> 一次短超时的 `SELECT 1`，连续两次成功后自动执行上面的合并脚本，日志写到
+> `data_hive/hive_merge_watch.log`。服务不可用时该脚本不产生任何写入任务。
+
+```powershell
+python -m tools.merge_when_hive_up --data data_hive --commit <提交号>
+```
