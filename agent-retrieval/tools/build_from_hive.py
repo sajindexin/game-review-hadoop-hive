@@ -29,6 +29,7 @@ from src.hive_repo import (  # noqa: E402
     EXPECTED_ROWS, as_str, global_synonym_groups, normalize_corpus, normalize_items,
     normalize_lexicon_items, normalize_metrics, normalize_patches, normalize_verified, open_repo,
 )
+from src.nlp import build_payload as build_nlp_payload  # noqa: E402
 from src.tokenize import tokenize  # noqa: E402
 from tools.build_knowledge import build_catalog  # noqa: E402
 
@@ -125,6 +126,20 @@ def build(out: Path, source: str | None, delivery_dir: str | None, data_version:
         [tokenize(f"{v['evidence']} {v['item_title']}") for v in verified])
     verified_bm25.save(out / "verified_bm25.pkl")
 
+    print("汇总 NLP 主题与条目情感 ...", flush=True)
+    try:
+        nlp_payload = build_nlp_payload(repo.nlp_item_sentiment(), repo.nlp_topic_counts(),
+                                        repo.describe())
+    except Exception as exc:  # noqa: BLE001 - NLP 拿不到不该挡住主产物
+        print(f"  WARN NLP 汇总失败（{type(exc).__name__}: {str(exc)[:80]}），nlp.json 置空",
+              flush=True)
+        nlp_payload = {"meta": {"source": repo.describe()}, "items": {}, "topics": {}}
+    (out / "nlp.json").write_text(json.dumps(nlp_payload, ensure_ascii=False), encoding="utf-8")
+    nlp_items = sum(len(v) for v in nlp_payload["items"].values())
+    nlp_topics = sum(len(v) for v in nlp_payload["topics"].values())
+    print(f"  nlp.json: {len(nlp_payload['items'])} 个版本 / {nlp_items} 个条目情感，"
+          f"{len(nlp_payload['topics'])} 款游戏 / {nlp_topics} 个主题", flush=True)
+
     by_phase = Counter(corpus["phase"].tolist())
     by_language = Counter(corpus["language_std"].tolist()).most_common(8)
     meta = {
@@ -143,6 +158,12 @@ def build(out: Path, source: str | None, delivery_dir: str | None, data_version:
         "patches": len(catalog["patches"]),
         "items": len(catalog["items"]),
         "metrics_rows": len(catalog["metrics"]),
+        "nlp": {
+            "patches": len(nlp_payload["items"]),
+            "items": nlp_items,
+            "games": len(nlp_payload["topics"]),
+            "topics": nlp_topics,
+        },
         "verified": {
             "count": len(verified),
             "patches": len({v["patch_id"] for v in verified}),

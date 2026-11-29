@@ -19,6 +19,7 @@
 | 48 道验收题 | `eval/acceptance.jsonl`、`eval/run_acceptance.py` | 覆盖数字、已复核原文、语言/阶段筛选、条目相关度、空态、拒答；**当前 48/48 通过** |
 | 联调说明 | [`docs/HANDOFF_WEB.md`](docs/HANDOFF_WEB.md) | 给 Web 端的 5 分钟接入清单 |
 | **Hive 构建产物** | [`docs/HIVE.md`](docs/HIVE.md)、`tools/build_from_hive.py` | 从 `game_review_upload.gr_*` 生成同格式 `data_hive/`，`--data data_hive` 直接跑 |
+| **主题与情感问答** | `src/nlp.py`、`data_hive/nlp.json` | “玩家在讨论什么/差评集中在哪”→ `route.intent=topic`，数字来自 Hive NLP 聚合 |
 | 接口说明 | [`docs/API.md`](docs/API.md) | 完整字段与错误码 |
 | 设计说明 | [`docs/DESIGN.md`](docs/DESIGN.md) | 数据流、打分、证据分级、防幻觉策略 |
 
@@ -152,8 +153,8 @@ $env:GRA_LLM_BASE_URL="https://api.deepseek.com/v1"  # 可选，OpenAI 兼容即
 | 项目 | 怎么验的 | 结果 |
 |---|---|---|
 | 48 道验收题 | `python eval/run_acceptance.py` | ✅ 48/48，见 `eval/REPORT.md` |
-| 冒烟测试 | `python -m unittest discover -s tests` | ✅ 49/49（原 30 + Hive 取数层 19） |
-| Hive 产物 | `python -m tools.build_from_hive --out data_hive` + `--data data_hive` 跑上面三项 | ✅ meta 26/75/62007/469；48/48、39/39、49/49 |
+| 冒烟测试 | `python -m unittest discover -s tests` | ✅ 58/58（原 30 + Hive 取数层 20 + NLP 8） |
+| Hive 产物 | `python -m tools.build_from_hive --out data_hive` + `--data data_hive` 跑上面三项 | ✅ meta 26/75/62007/469；48/48、39/39、58/58 |
 | 已复核引文 | 469 条全部入索引，20 个版本 37 项改动 | ✅ 引用带 `verified=true` 与 Steam 链接 |
 | 阶段编辑规则 | 469 条里 55 条按原 `find_evidence` 规则会被排除 | ✅ 已保留字段并在 `search_verified` 同步过滤 |
 | 同义词词典 | `python eval/run_lexicon_eval.py`（39 条同义/繁体/英文/错字问法） | ✅ Hit@1 39/39 |
@@ -215,6 +216,7 @@ agent-retrieval/
 │   ├── dense.py                # 向量编码（hash 兜底 / BGE 可选）
 │   ├── catalog.py              # 版本目录、指标表、版本号解析
 │   ├── hive_repo.py            # Hive 取数层（hive_service / Parquet 交付包两种后端）
+│   ├── nlp.py                  # 主题分布 + 条目情感（topic 意图用）
 │   ├── retrieval.py            # 评测/已复核引文/公告检索、候选条目
 │   ├── agent.py                # 路由 -> 工具 -> 模板作答
 │   ├── router.py               # LLM 结构化路由 + 规则兜底
@@ -223,7 +225,7 @@ agent-retrieval/
 ├── web/                        # 演示页（原生 JS，无需构建）
 ├── eval/                       # 48 道验收题 + 词典评测 + 报告
 ├── docs/                       # API.md / DESIGN.md / HIVE.md
-└── tests/                      # test_smoke.py（30）+ test_hive_repository.py（19）
+└── tests/                      # test_smoke.py（30）+ test_hive_repository.py（20）+ test_nlp.py（8）
 ```
 
 ## 数据版本

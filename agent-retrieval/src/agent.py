@@ -201,6 +201,16 @@ class Agent:
                 segments.append(text)
                 citations.extend(cits)
 
+        if intent == "topic":
+            text, cits, nums = self._topic_block(patch, appid, question, len(citations) + 1)
+            tool_log.append({"name": "summarize_topics",
+                             "args": {"patch_id": patch["patch_id"], "appid": appid},
+                             "status": "ok" if cits else "missing"})
+            if text:
+                segments.append(text)
+                citations.extend(cits)
+                numbers.extend(nums)
+
         want_review = intent in ("review", "mixed", "why")
         if want_review:
             sentiment = "negative" if (intent == "why" or "差评" in question or "吐槽" in question) else None
@@ -521,6 +531,51 @@ class Agent:
                          "detail": it.get("title_en", ""), "snippet": it["description"],
                          "url": it.get("source_url", ""), "item_id": it["item_id"]})
         return "\n".join(parts), cits
+
+    def _topic_block(self, patch: dict, appid: str | None, question: str,
+                     cite: int) -> tuple[str, list[dict], list[dict]]:
+        """玩家讨论主题 / 情感分布：数字来自 Hive 的 NLP 聚合，不含逐条引文。"""
+        nlp = getattr(self.kb, "nlp", None)
+        if nlp is None or not nlp.available:
+            return "", [], []
+        patch_id = patch["patch_id"]
+        titles = {it["item_id"]: it["title"] for it in self.catalog.items_of(patch_id)}
+        negative_focus = bool(re.search(r"差评|吐槽|负面|不满|抱怨", question))
+        item_rows = nlp.patch_summary(patch_id, limit=4)
+        topic_rows = nlp.game_topics(str(appid or patch["appid"]), limit=5,
+                                     sentiment="negative" if negative_focus else None)
+        if not item_rows and not topic_rows:
+            return "", [], []
+
+        parts: list[str] = []
+        numbers: list[dict] = []
+        if item_rows:
+            listed = "；".join(
+                f"《{titles.get(r['item_id'], r['item_id'])}》{r['total']} 条（负面 {r['negative']}）"
+                for r in item_rows)
+            total = sum(r["total"] for r in item_rows)
+            negative = sum(r["negative"] for r in item_rows)
+            parts.append(f"玩家反馈主题（{patch['patch_name']} 有情感标注的改动 {len(item_rows)} 项，"
+                         f"共 {total} 条，其中负面 {negative} 条）：{listed}。")
+            numbers.append({"label": "情感标注评测条数", "value": total, "display": f"{total:,}",
+                            "unit": "条", "sample": total, "language_group": "all"})
+        if topic_rows:
+            label = "负面讨论最多" if negative_focus else "讨论最多"
+            listed = "；".join(f"{r['label']} {r['count']:,} 条（负面 {r['negative_share']:.0%}）"
+                              for r in topic_rows)
+            sample = sum(r["count"] for r in topic_rows)
+            parts.append(f"全游戏维度{label}的主题：{listed}。")
+            numbers.append({"label": "主题讨论样本", "value": sample,
+                            "display": f"{sample:,}", "unit": "条", "sample": sample,
+                            "language_group": "all"})
+
+        citation = {
+            "id": cite, "type": "nlp", "title": "玩家讨论主题与情感分布",
+            "detail": "按条目与主题聚合的 NLP 统计（不是逐条引文）",
+            "source": "Hive NLP 主题/情感分析（game_review_upload.gr_nlp_*）",
+            "url": patch.get("source_url", ""), "snippet": "",
+        }
+        return "".join(parts) + f"[{cite}]", [citation], numbers
 
     def _review_block(self, quotes: list[dict], start: int, item: dict | None,
                       sort_label: str = "按相关度排序", verified: bool = False) -> tuple[str, list[dict]]:

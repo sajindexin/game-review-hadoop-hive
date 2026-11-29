@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-INTENTS = {"metric", "announcement", "review", "why", "mixed", "ranking", "outside", "need_context"}
+INTENTS = {"metric", "announcement", "review", "why", "mixed", "ranking", "topic", "outside", "need_context"}
 PHASES = {"before", "release", "after"}
 
 OUTSIDE_RE = re.compile(
@@ -24,6 +24,8 @@ METRIC_RE = re.compile(r"推荐率|好评率|差评率|百分之|百分点|样�
 REVIEW_RE = re.compile(r"玩家|评价|评论|反馈|吐槽|抱怨|差评|好评|怎么说|原话|骂|夸|觉得")
 ANNOUNCE_RE = re.compile(r"公告|改了什么|改了啥|改动|更新内容|版本内容|更新日志|补丁说明|加了什么|加了啥|有什么新|新内容|什么新|哪些内容")
 WHY_RE = re.compile(r"为什么|为啥|原因|怎么回事|导致")
+TOPIC_RE = re.compile(
+    r"讨论|聊些什么|聊什么|在聊|关注|主题|集中在|哪些方面|哪方面|反馈集中|反馈分布|情绪|情感|口碑分布|主要评价")
 RANK_SCOPE_RE = re.compile(r"哪个版本|哪些版本|所有版本|全组|排名|排行|对比一下版本|哪次更新|哪个更新")
 RANK_EXTREME_RE = re.compile(r"最高|最低|最好|最差|最大|最小|最多|最少")
 PAGE_VERSION_RE = re.compile(r"这个版本|该版本|当前版本|本版本")
@@ -83,7 +85,7 @@ class Router:
             "你是游戏版本评测问答系统的路由器。只输出 JSON，不要输出解释文字。\n"
             "任务：把用户问题解析成结构化路由，供下游查询指标、公告或已复核引文。\n"
             "字段：\n"
-            '  intent: "metric" | "announcement" | "review" | "why" | "mixed" | "ranking" | "outside" | "need_context"\n'
+            '  intent: "metric" | "announcement" | "review" | "why" | "mixed" | "ranking" | "topic" | "outside" | "need_context"\n'
             '  phases: 数组，元素只能是 "before" / "release" / "after"；不限制就给 []；\n'
             '          "更新前后" 必须给 ["before","after"]，不能只给 before；\n'
             '  item_ids: 数组，只能从下面条目目录里选；没有明确改动就给 []；\n'
@@ -97,9 +99,10 @@ class Router:
             "3. 指标问题用 metric；官方改动用 announcement；玩家原话/评价用 review；\n"
             "   “怎么看/怎么用/好玩吗/值得吗/体验如何”问的是玩家反馈，用 review，不是 announcement；\n"
             "   问“为什么差评多”用 why；指标+原话混合用 mixed。\n"
-            "4. 天气、退款、客服、硬件、健康、考试等超出数据范围，用 outside；\n"
+            "4. 问“玩家在讨论什么/关注哪些方面/情绪如何/口碑分布”用 topic（走主题与情感统计，不是逐条引文）；\n"
+            "5. 天气、退款、客服、硬件、健康、考试等超出数据范围，用 outside；\n"
             "   游戏内作弊/外挂/封号讨论仍属于玩家评价，用 review，不要判 outside。\n"
-            "5. 不要编造 item_id；不确定就留空数组。\n"
+            "6. 不要编造 item_id；不确定就留空数组。\n"
             "输出示例：{\"intent\":\"review\",\"phases\":[\"before\",\"after\"],"
             "\"item_ids\":[\"S15_01\"],\"language\":\"chinese\",\"ranking\":null,\"confidence\":0.9}"
         )
@@ -217,6 +220,8 @@ class Router:
 
         if ask_why:
             intent = "why"
+        elif TOPIC_RE.search(q) and not metric:
+            intent = "topic"
         elif metric and (review or announce):
             intent = "mixed"
         elif metric:

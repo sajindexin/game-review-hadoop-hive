@@ -46,6 +46,8 @@ TABLES: dict[str, str] = {
     "corpus": "agent_corpus_62007",
     "lexicon_items": "lexicon_items",
     "lexicon_global": "lexicon_global",
+    "nlp_item_sentiment": "nlp_item_sentiment_detail",
+    "nlp_topic_detail": "nlp_topic_detail_zh",
 }
 
 # 交付包里的相对路径（DeliveryRepo 用）
@@ -60,6 +62,8 @@ DELIVERY_FILES: dict[str, str] = {
     "verified": "04_agent/verified_quotes.parquet",
     "lexicon_items": "04_agent/lexicon_items.parquet",
     "lexicon_global": "04_agent/lexicon_global.parquet",
+    "nlp_item_sentiment": "06_nlp/nlp_item_sentiment_detail.parquet",
+    "nlp_topic_detail": "06_nlp/nlp_topic_detail_zh.parquet",
 }
 
 # Hive 里 `SELECT *` 会把列名带成 `表名.列名`（还会撞同名列），所以逐列显式声明 + 别名。
@@ -91,6 +95,12 @@ TABLE_COLUMNS: dict[str, list[str]] = {
                "alias_hit", "doc_id"],
     "lexicon_items": ["item_id", "patch_id", "synonyms", "negative", "source"],
     "lexicon_global": ["canonical", "term"],
+    "nlp_item_sentiment": ["review_id", "appid", "game_name", "created_date", "game_version",
+                           "patch_id", "window_bucket", "item_id", "item_title", "aspect",
+                           "sentiment", "confidence", "matched_term", "evidence"],
+    "nlp_topic_detail": ["review_id", "appid", "game_name", "created_date", "game_version",
+                         "aspect", "name_zh", "sentiment", "confidence", "sentiment_word",
+                         "evidence"],
 }
 
 CORPUS_COLUMNS = [
@@ -433,6 +443,14 @@ class BaseRepo:
         """按 review_id 补 Steam 永久链接；子类能查就查，查不到返回空。"""
         return {}
 
+    def nlp_item_sentiment(self) -> list[dict]:
+        """条目情感明细（1,593 行），整张表一次读完。"""
+        return []
+
+    def nlp_topic_counts(self) -> list[dict]:
+        """评论级主题按 appid/aspect/sentiment 预聚合后的计数。"""
+        return []
+
     def describe(self) -> dict[str, str]:
         return {"source": self.name}
 
@@ -615,7 +633,21 @@ class HiveRepo(BaseRepo):
             "corpus": self.table("corpus"),
             "lexicon_items": self.table("lexicon_items"),
             "lexicon_global": self.table("lexicon_global"),
+            "nlp_item_sentiment": self.table("nlp_item_sentiment"),
+            "nlp_topics": self.table("nlp_topic_detail"),
         }
+
+    # ---- NLP ---------------------------------------------------------
+    def nlp_item_sentiment(self) -> list[dict]:
+        return self.select_all("nlp_item_sentiment", max_rows=5000, cache_ttl=300)
+
+    def nlp_topic_counts(self) -> list[dict]:
+        """53.5 万行主题明细在 Hive 侧聚合，别拉回本地。"""
+        sql = (f"SELECT appid AS appid, aspect AS aspect, MAX(name_zh) AS name_zh, "
+               f"sentiment AS sentiment, COUNT(*) AS n "
+               f"FROM {self.table('nlp_topic_detail')} "
+               f"GROUP BY appid, aspect, sentiment")
+        return self.query(sql, max_rows=2000, cache_ttl=3600)
 
 
 class DeliveryRepo(BaseRepo):
@@ -700,6 +732,18 @@ class DeliveryRepo(BaseRepo):
                 "metrics": DELIVERY_FILES["metrics_compare"],
                 "verified": DELIVERY_FILES["verified"],
                 "corpus": DELIVERY_FILES["corpus"]}
+
+    # ---- NLP ---------------------------------------------------------
+    def nlp_item_sentiment(self) -> list[dict]:
+        return self.read("nlp_item_sentiment")
+
+    def nlp_topic_counts(self) -> list[dict]:
+        """交付包里是 53.5 万行明细，这里用 pandas 聚合出同样的计数。"""
+        path = self.table_path("nlp_topic_detail")
+        frame = pd.read_parquet(path, columns=["appid", "aspect", "name_zh", "sentiment"])
+        grouped = (frame.groupby(["appid", "aspect", "name_zh", "sentiment"], dropna=False)
+                   .size().reset_index(name="n"))
+        return grouped.to_dict("records")
 
 
 def _load_hive_client() -> Any:

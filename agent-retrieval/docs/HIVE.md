@@ -19,6 +19,7 @@ agent-retrieval/
     ├── verified.json       469 条已复核引文（含 Steam 永久链接、阶段修正）
     ├── verified_bm25.pkl   引文索引（evidence + item_title）
     ├── lexicon_global.json 10 组全局同义词（gr_lexicon_global 还原成 groups）
+    ├── nlp.json            条目情感（16 个版本 / 30 项）+ 主题分布（12 款游戏 / 132 个方面）
     └── meta.json           /api/meta 与 /health 用的概况
 ```
 
@@ -75,6 +76,8 @@ python -c "from hive_service import get_hive_client; print(get_hive_client().que
 | `lexicon_global` | `gr_lexicon_global` | 58 | `lexicon_global.json` |
 | `window_coverage` | `gr_window_coverage` | 26 | 仅核对，不参与产物 |
 | `metrics_phase` / `metrics_daily` | `gr_metrics_phase` / `gr_metrics_daily` | 684 / 6,612 | 页面数据，第 4 部分用 |
+| `nlp_item_sentiment` | `gr_nlp_item_sentiment_detail` | 1,593 | `nlp.json` 的条目情感（`patch_id + item_id + aspect`） |
+| `nlp_topic_detail` | `gr_nlp_topic_detail_zh` | 535,623 | `nlp.json` 的主题分布（Hive 侧 `GROUP BY appid, aspect, sentiment`） |
 
 指标只保留 `language_group in (all, chinese, en)`，所以 228 行落成 78 行（26 版本 × 3 语种）。
 

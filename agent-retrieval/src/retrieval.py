@@ -11,6 +11,7 @@ import pandas as pd
 from .bm25 import BM25Index
 from .catalog import Catalog
 from .dense import load_vectors
+from .nlp import NlpInsights
 from .tokenize import tokenize
 
 PHASE_LABEL = {"before": "更新前 14 天", "release": "发布当天", "after": "更新后 14 天"}
@@ -43,6 +44,7 @@ class KnowledgeBase:
         self.bm25 = BM25Index.load(self.dir / "bm25.pkl")
         self.vectors, self.encoder_meta = load_vectors(self.dir / "dense.npz")
         self.meta = json.loads((self.dir / "meta.json").read_text("utf-8"))
+        self.nlp = NlpInsights.load(self.dir / "nlp.json")
         self._patch_cache: dict[str, np.ndarray] = {}
         self._patch_items = {p["patch_id"]: p.get("items", []) for p in self.catalog.patches}
         self._texts = self.docs["text"].fillna("").astype(str).to_numpy()
