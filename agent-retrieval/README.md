@@ -19,7 +19,7 @@
 | 48 道验收题 | `eval/acceptance.jsonl`、`eval/run_acceptance.py` | 覆盖数字、已复核原文、语言/阶段筛选、条目相关度、空态、拒答；**当前 48/48 通过** |
 | 联调说明 | [`docs/HANDOFF_WEB.md`](docs/HANDOFF_WEB.md) | 给 Web 端的 5 分钟接入清单 |
 | **Hive 构建产物** | [`docs/HIVE.md`](docs/HIVE.md)、`tools/build_from_hive.py` | 从 `game_review_upload.gr_*` 生成同格式 `data_hive/`，`--data data_hive` 直接跑 |
-| **主题与情感问答** | `src/nlp.py`、`data_hive/nlp.json` | `topic` / `topic_change` 意图；按 `window_bucket` 分阶段、按中英分表筛选语言，返回结构化 `topic_stats` |
+| **主题与情感问答** | `tools/topic_stats.py`、`topic_stats.json`、`src/nlp.py` | `topic` / `topic_change` 意图；本地 `data/` 与 Hive `data_hive/` 共用 `topic_stats.json`，按阶段 + 中英语言筛选，返回结构化 `topic_stats` |
 | 接口说明 | [`docs/API.md`](docs/API.md) | 完整字段与错误码 |
 | 设计说明 | [`docs/DESIGN.md`](docs/DESIGN.md) | 数据流、打分、证据分级、防幻觉策略 |
 
@@ -182,8 +182,8 @@ $env:GRA_LLM_BASE_URL="https://api.deepseek.com/v1"  # 可选，OpenAI 兼容即
 | 项目 | 怎么验的 | 结果 |
 |---|---|---|
 | 48 道验收题 | `python eval/run_acceptance.py` | ✅ 48/48，见 `eval/REPORT.md` |
-| 冒烟测试 | `python -m unittest discover -s tests` | ✅ 58/58（原 30 + Hive 取数层 20 + NLP 8） |
-| Hive 产物 | `python -m tools.build_from_hive --out data_hive` + `--data data_hive` 跑上面三项 | ✅ meta 26/75/62007/469；48/48、39/39、58/58 |
+| 冒烟测试 | `python -m unittest discover -s tests` | ✅ 102/102（含 main 主题测试、第二轮复审 20 条、Hive 取数层 20 条、NLP 8 条） |
+| Hive 产物 | `python -m tools.build_from_hive --out data_hive` + `GRA_DATA_DIR=data_hive` 跑同一套冒烟 | ✅ meta 26/75/62007/469；48/48、39/39、冒烟 33/33 |
 | 已复核引文 | 469 条全部入索引，20 个版本 37 项改动 | ✅ 引用带 `verified=true` 与 Steam 链接 |
 | 阶段编辑规则 | 469 条里 55 条按原 `find_evidence` 规则会被排除 | ✅ 已保留字段并在 `search_verified` 同步过滤 |
 | 同义词词典 | `python eval/run_lexicon_eval.py`（39 条同义/繁体/英文/错字问法） | ✅ Hit@1 39/39 |
@@ -239,12 +239,16 @@ main 的 `KnowledgeBase.topic_stats` 与 `_answer_topics` 读的是 **`topic_sta
 
 `KnowledgeBase` 两边都读：有 `topic_stats.json` 就填 `self.topic_stats`；只有它、没有
 `nlp.json` 时反解出 `topic_windows`，让本地 `data/` 与 Hive `data_hive/` 都能跑主题问答。
+`ask()` 统一交给 main 的 `_answer_topics()` 消费 `self.kb.topic_stats`，`_topic_block()`
+保留为 `nlp.json` 的细粒度窗口统计实现；前者缺 `topic_stats.json` 时会用同一份
+`topic_windows` 现场转换，因此只带早期 Hive 产物的旧索引也不会返回 `unsupported`。
 `src/router.py` 也吸收了 main 的 `topic_intent()` 规则，并加了不依赖 LLM 的 `_guard()`
 兜底，保证「推荐率 + 原话 → mixed」「官方公告原文 → announcement」「负面反馈减少 → topic_change」。
 
 主题变化走 `topic_windows`（中英分表），**不再用条目情感明细**：后者没有语种列，
 1,585/1,593 条是中文证据，只作为单独标注的参考，不参与按语种的前后对比，也不冒充英文统计。
-旧 `data/` 基线（两份都没有）仍可启动，主题问答返回带说明的空态而不是报错。
+真实 Hive 索引实测：中文「性能/优化/BUG」10 → 67，英文「付费/氪金」1 → 11。
+索引里 `topic_stats.json` 与 `nlp.json` 都没有时，主题问答返回 `unsupported` 并提示重建知识库。
 完整字段见 [`docs/API.md`](docs/API.md)「主题 / 情感类问题」一节。
 
 ## 和 Web 端联调
