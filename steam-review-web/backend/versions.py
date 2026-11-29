@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
 import json
 import re
+from threading import Lock
 from urllib.parse import parse_qs
 
 from .common import ApiError
 
 
 ROUTE = re.compile(
-    r"/api/versions(?:/([A-Za-z0-9][A-Za-z0-9_-]{0,95})(?:/(changes|stats|evidence|reviews))?)?/?"
+    r"/api/versions(?:/([A-Za-z0-9][A-Za-z0-9_-]{0,95})(?:/(changes|stats|evidence|reviews|page))?)?/?"
 )
 ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}")
 LANGUAGE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,39}")
@@ -20,12 +22,16 @@ PHASES = ("before", "release", "after")
 BASE_FILTER = "appid = %s AND patch_id = %s"
 DATABASE = "hadoop_delivery"
 CACHE_TTL = 60
+PAGE_CACHE_TTL = 300
+PAGE_LANGUAGES = ("all", "chinese", "en")
+_PAGE_READ_LOCK = Lock()
 QUERY_KEYS = {
     "catalog": {"appid"},
     "changes": {"appid", "item_id"},
     "stats": {"appid", "language_group"},
-    "evidence": {"appid", "item_id", "language_group", "phase", "limit", "offset"},
+    "page": {"appid"},
     "reviews": {"appid", "language_group", "phase", "verdict", "limit", "offset"},
+    "evidence": {"appid", "item_id", "language_group", "phase", "limit", "offset"},
 }
 VERSION_COLUMNS = (
     "appid, patch_id, game, patch_name, title_zh, platform, release_date, "
@@ -41,6 +47,7 @@ ITEM_COLUMNS = (
     "appid, patch_id, item_id, title, title_en, section, description, "
     "source_url, aliases_zh, aliases_en, annotation_note"
 )
+DAILY_COLUMNS = "utc_date, day_offset, reviews, recommended, recommendation_rate, edited_after_window"
 EVIDENCE_COLUMNS = (
     "appid, patch_id, item_id, item_title, review_id, language_std, phase, "
     "created_ts, updated_ts, voted_up, day_offset, edited_after_window, "
@@ -93,6 +100,39 @@ def _valid_at_phase_end(row: dict, phase: str) -> bool:
     return True
 
 
+def _ordered_quotes(rows: list[dict]) -> list[dict]:
+    for row in rows:
+        if row["phase"] == "release_day":
+            row["phase"] = "release"
+    return sorted(rows, key=lambda row: (row["day_offset"], row["review_id"], row["item_id"]))
+
+
+def _page_statistics(daily: list[dict], language: str) -> dict:
+    daily = sorted(daily, key=lambda row: row["day_offset"])
+    if [row["day_offset"] for row in daily] != list(range(-14, 15)):
+        raise ApiError(503, "version_data_incomplete", f"Hive 的 {language} 逐日统计缺少日期")
+
+    phases = {phase: {"reviews": 0, "recommended": 0} for phase in PHASES}
+    for row in daily:
+        offset = row["day_offset"]
+        if offset < 0:
+            phase = "before"
+        elif offset > 0:
+            phase = "after"
+        else:
+            phase = "release"
+        phases[phase]["reviews"] += row["reviews"]
+        phases[phase]["recommended"] += row["recommended"]
+    for phase in phases.values():
+        phase["rate"] = phase["recommended"] / phase["reviews"] if phase["reviews"] else None
+    before, after = phases["before"]["rate"], phases["after"]["rate"]
+    return {
+        "daily": daily,
+        "phases": phases,
+        "change_percentage_points": (after - before) * 100 if before is not None and after is not None else None,
+    }
+
+
 class VersionAPI:
     """通过项目公共客户端读取已验收的版本分析表。"""
 
@@ -106,6 +146,8 @@ class VersionAPI:
         patch_id, action = route.groups()
         params = _query_parameters(query, action or "catalog")
         appid = _number(params, "appid", 1, 2147483647)
+        if action == "page":
+            return self._page(patch_id, appid)
         item_id = params.get("item_id")
         language = params.get("language_group", "all")
         phase = params.get("phase", "all")
@@ -117,6 +159,7 @@ class VersionAPI:
             raise ApiError(400, "invalid_request", "language_group 格式不正确")
         if phase not in ("all", *PHASES):
             raise ApiError(400, "invalid_request", "phase 应为 all、before、release 或 after")
+
         if action == "reviews":
             verdict = params.get("verdict", "all")
             if verdict not in ("all", "up", "down"):
@@ -142,14 +185,72 @@ class VersionAPI:
             return self._stats(version, key, language)
         return self._evidence(version, key, item_id, phase, language, limit, offset)
 
-    def _rows(self, table: str, columns: str, where: str = "", params=()) -> list[dict]:
+    def _rows(
+        self, table: str, columns: str, where: str = "", params=(), *,
+        database: str = DATABASE, cache_ttl: int = CACHE_TTL,
+    ) -> list[dict]:
         fields = [name.strip() for name in columns.split(",")]
         projection = ", ".join(f"{name} AS {name}" for name in fields)
-        sql = f"SELECT {projection} FROM {DATABASE}.{table}"
+        sql = f"SELECT {projection} FROM {database}.{table}"
         if where:
             sql += " WHERE " + where
-        rows = self.get_client().query(sql, params or None, cache_ttl=CACHE_TTL)
+        rows = self.get_client().query(sql, params or None, cache_ttl=cache_ttl)
         return [{name: _json_value(value) for name, value in row.items()} for row in rows]
+
+    def _page(self, patch_id: str, appid: int | None) -> dict:
+        # The version catalog is small. Reuse the same cached Hive queries across all detail
+        # pages, with at most two simultaneous reads on a cold cache.
+        with _PAGE_READ_LOCK:
+            catalog = self._rows("patches", VERSION_COLUMNS, cache_ttl=PAGE_CACHE_TTL)
+            candidates = [
+                row for row in catalog
+                if (appid is None or appid == row["appid"])
+                and (patch_id == "latest" or row["patch_id"] == patch_id)
+            ]
+            if not candidates:
+                raise ApiError(404, "version_not_found", "版本不存在")
+            version = max(candidates, key=lambda row: (row.get("release_date") or "", row["patch_id"]))
+            patch_id = version["patch_id"]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                # Each language result fits the public client's 1,000-row cache limit.
+                daily_tasks = {
+                    language: pool.submit(
+                        self._rows, "patch_daily", f"appid, patch_id, {DAILY_COLUMNS}",
+                        "language_group = %s", (language,), cache_ttl=PAGE_CACHE_TTL,
+                    )
+                    for language in PAGE_LANGUAGES
+                }
+                items_task = pool.submit(self._rows, "patch_items", ITEM_COLUMNS, cache_ttl=PAGE_CACHE_TTL)
+                mentions_task = pool.submit(
+                    self._rows, "item_patch_summary", "patch_id, item_id, pre_14d, release_day, post_14d",
+                    database="nlp_topic", cache_ttl=PAGE_CACHE_TTL,
+                )
+                quotes_task = pool.submit(self._rows, "verified_quotes", EVIDENCE_COLUMNS, cache_ttl=PAGE_CACHE_TTL)
+                daily = {language: task.result() for language, task in daily_tasks.items()}
+                items, mentions, quotes = items_task.result(), mentions_task.result(), quotes_task.result()
+
+        def in_version(row):
+            return (row["appid"], row["patch_id"]) == (version["appid"], patch_id)
+
+        statistics = {
+            language: _page_statistics([row for row in rows if in_version(row)], language)
+            for language, rows in daily.items()
+        }
+        window_mentions = {
+            row["item_id"]: sum(row[phase] or 0 for phase in ("pre_14d", "release_day", "post_14d"))
+            for row in mentions if row["patch_id"] == patch_id
+        }
+        changes = self._prepare_changes([row for row in items if in_version(row)])
+        for item in changes:
+            item["mentions"] = window_mentions.get(item["item_id"], 0)
+        return {
+            "source": "hive",
+            "version": version,
+            "game_version_count": sum(row["appid"] == version["appid"] for row in catalog),
+            "statistics": statistics,
+            "changes": changes,
+            "quotes": _ordered_quotes([row for row in quotes if in_version(row)]),
+        }
 
     def _versions(self, appid: int | None, patch_id: str | None) -> list[dict]:
         filters = []
@@ -176,7 +277,10 @@ class VersionAPI:
         where, params = (BASE_FILTER, key) if item_id is None else (
             BASE_FILTER + " AND item_id = %s", (*key, item_id),
         )
-        changes = self._rows("patch_items", ITEM_COLUMNS, where, params)
+        return self._prepare_changes(self._rows("patch_items", ITEM_COLUMNS, where, params))
+
+    @staticmethod
+    def _prepare_changes(changes: list[dict]) -> list[dict]:
         for item in changes:
             item["aliases_zh"] = _string_array(item["aliases_zh"])
             item["aliases_en"] = _string_array(item["aliases_en"])
@@ -191,7 +295,7 @@ class VersionAPI:
         params = (*key, language)
         daily = self._rows(
             "patch_daily",
-            "utc_date, day_offset, reviews, recommended, recommendation_rate, edited_after_window",
+            DAILY_COLUMNS,
             where, params,
         )
         phases = self._rows(
@@ -226,11 +330,7 @@ class VersionAPI:
             params.append(language)
 
         rows = self._rows("verified_quotes", EVIDENCE_COLUMNS, " AND ".join(filters), tuple(params))
-        quotes = [row for row in rows if _valid_at_phase_end(row, phase)]
-        for row in quotes:
-            if row["phase"] == "release_day":
-                row["phase"] = "release"
-        quotes.sort(key=lambda row: (row["day_offset"], row["review_id"], row["item_id"]))
+        quotes = _ordered_quotes([row for row in rows if _valid_at_phase_end(row, phase)])
         return {
             "source": "hive", "version": version, "phase": phase, "language_group": language,
             "available": len(quotes), "offset": offset, "limit": limit, "quotes": quotes[offset:offset + limit],

@@ -145,7 +145,12 @@ uv run --locked python steam-review-web/server.py --port 8021
 | `GET /api/versions/{patch_id}/changes` | `appid`、`item_id` | `patch_items` 的中英文名称、别名、说明和公告链接 |
 | `GET /api/versions/{patch_id}/stats` | `appid`、`language_group` | `patch_daily`、`patch_phase`、`patch_comparison` 的逐日、阶段和前后统计 |
 | `GET /api/versions/{patch_id}/evidence` | `appid`、`item_id`、`phase`、`language_group`、`offset`、`limit` | `verified_quotes` 的原句、复核标记、公告、Steam 原页和分页 |
+| `GET /api/versions/{patch_id}/page` | `appid` | Vue 详情页所需的版本与公告、三种语种的 29 天及三阶段统计、改动提及次数、已复核引文 |
 | `GET /api/versions/{patch_id}/reviews` | `appid`、`phase`、`verdict`、`language_group`、`offset`、`limit` | `game_reviews.reviews_v1` 的窗口评测正文、时间、语种、推荐状态、有用票数、Steam 原页和分页 |
+
+`/patch/{patch_id}` 通过详情页接口读取 Hive。切换全部语种、简繁中文或英语时，阶段统计、推荐率折线和评测量柱图同步更新。阶段推荐率按各阶段的推荐数除以评测数，净变化由未舍入的比例计算。
+
+改动提及次数来自 `nlp_topic.item_patch_summary` 的前 14 天、发布日及后 14 天之和。复核引文链接读取 `hadoop_delivery.verified_quotes.steam_review_url`。详情页共用五分钟的 Hive 查询缓存，缓存到期后的首次访问需要等 Hive 查询完成。
 
 评测列表在版本详情页的「评测列表」标签按需加载 Hive 数据。查询窗口采用版本目录的 UTC 日期（首尾均包含），按发表时间降序、评测 ID 降序排列。
 
@@ -182,6 +187,7 @@ GET /api/versions?appid=413150
 GET /api/versions/sdv_20201221_15/changes?item_id=S15_01
 GET /api/versions/sdv_20201221_15/stats?language_group=all
 GET /api/versions/sdv_20201221_15/evidence?item_id=S15_01&phase=after
+GET /api/versions/sdv_20201221_15/page
 ```
 
 ## 页面入口
@@ -248,12 +254,13 @@ python -m tools.build_knowledge `
 ### 数据读取接口（GET）
 
 页面数据统一走接口，不再用 `<script src="data/*.js">` 注入全局变量。
-接口只做「读出 → 原样返回」，不改变任何数据结构，所以前端渲染逻辑与旧版一致。
+版本概览、改动条目、复核引文和评测列表通过 Hive 接口加载。
 
 | 接口 | 说明 | 大小 | 缓存 |
 | --- | --- | --- | --- |
 | `GET /api/meta` | 轻量元信息：12 款游戏 + 26 个版本 ID 清单 | 1.7 KB | ETag |
 | `GET /api/index` | 完整总览：游戏、版本、推荐率区间 | 9 KB | ETag |
+| `GET /api/versions/<patch_id>/page` | 版本详情、三种语种的统计、改动和复核引文 | 随版本而异 | 服务端 5 分钟 |
 | `GET /api/patch/<patch_id>` | 单个版本包：趋势、阶段统计、改动条目、评论样本 | 平均 23 KB | ETag |
 | `GET /api/nlp/topics` | 11 类主题情感的四维切片 | 145 KB | ETag |
 | `GET /api/nlp/items` | 75 项官方改动的正/负/中性统计 | 34 KB | ETag |
@@ -285,8 +292,7 @@ GET /api/verified?patch_id=sdv_20201221_15   →  31 KB（39 条）
 GET /api/verified                            → 403 KB（469 条）
 ```
 
-版本页只用一个版本的引文，过滤后省掉 92% 传输量。若传入未登记的 `patch_id` 返回空数组
-（而不是 404）——这表示"该版本没有已复核引文"，属于正常业务状态。
+上述两个示例为历史数据包接口。当前版本页的引文来自 Hive 详情接口。
 
 ### 取数方式
 
@@ -299,8 +305,7 @@ Vue 版只走 `/api/*` 接口，`frontend/src/api/index.js` 统一封装：
 `file://` 直接双击 `site/index.html` 不再可用（ES Module 与 history 路由都需要 http）。
 要看页面请起 `server.py`，或 `cd site && python -m http.server`（此时只有静态页，接口会失败）。
 
-引文数据 `loadVerified()` 是唯一做了容错的：取不到就返回空数组，
-由版本页显示「暂无已复核引文」，不让整页失败。
+在版本详情页展开改动条目即可查看复核引文及 Steam 原页链接。评测列表在打开标签页时分页查询 Hive。
 
 ### 问答接口（POST）
 
