@@ -48,17 +48,9 @@ class DatasetApiTests(unittest.TestCase):
             json.dumps(source_payload("index.js"), sort_keys=True, ensure_ascii=False),
         )
 
-    def test_nlp_topics_matches_source(self):
-        self.assertEqual(
-            json.dumps(self._payload("/api/nlp/topics"), sort_keys=True, ensure_ascii=False),
-            json.dumps(source_payload("nlp/topics.js"), sort_keys=True, ensure_ascii=False),
-        )
-
-    def test_nlp_items_matches_source(self):
-        self.assertEqual(
-            json.dumps(self._payload("/api/nlp/items"), sort_keys=True, ensure_ascii=False),
-            json.dumps(source_payload("nlp/items.js"), sort_keys=True, ensure_ascii=False),
-        )
+    # /api/nlp/topics 与 /api/nlp/items 已切换为 Hive 实时查询
+    # （backend/nlp_summary.py，见 test_nlp_summary.py），
+    # 静态快照 data/nlp/*.js 仅作为前端回退，不再做接口等值断言。
 
     def test_verified_matches_source(self):
         self.assertEqual(

@@ -61,16 +61,14 @@ class TopicApiTests(unittest.TestCase):
             self.assertIs(cacheable, False, path)
             self.assertEqual(payload.get("source"), "hive", path)
 
-    def test_static_nlp_routes_still_win(self):
-        """静态 /api/nlp/topics 与 /api/nlp/items 不能被动态前缀抢走。"""
-        with patch.object(routes, "get_hive", side_effect=AssertionError("静态端点不应查 Hive")):
+    def test_nlp_summary_routes_now_query_hive(self):
+        """/api/nlp/topics 与 /api/nlp/items 已切到 Hive 实时查询（nlp_summary）。"""
+        hive = Mock()
+        hive.query.return_value = []
+        with patch.object(routes, "get_hive", return_value=hive):
             payload, cacheable = routes.dispatch_get("/api/nlp/topics", "")
-        self.assertTrue(cacheable)
-        self.assertEqual(payload, {"topics": []})
-        with patch.object(routes, "get_hive", side_effect=AssertionError("静态端点不应查 Hive")):
-            payload, cacheable = routes.dispatch_get("/api/nlp/items", "")
-        self.assertTrue(cacheable)
-        self.assertEqual(payload, {"items": []})
+        self.assertIs(cacheable, False)
+        self.assertEqual(payload["sources"], {"zh": 0, "en": 0})
 
     def test_unknown_nlp_path_404(self):
         with self.assertRaises(Exception):

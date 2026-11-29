@@ -6,6 +6,7 @@ from urllib.parse import parse_qs
 
 from . import dataset
 from .common import ApiError, get_hive
+from .nlp_summary import nlp_items as _nlp_items, nlp_topics as _nlp_topics
 from .topics import TopicAPI
 from .versions import VersionAPI
 
@@ -18,8 +19,6 @@ _PATCH_ROUTE = re.compile(r"^/api/patch/([A-Za-z0-9_]+)$")
 _STATIC_DATA_ROUTES = {
     "/api/meta": dataset.meta,
     "/api/index": dataset.index,
-    "/api/nlp/topics": dataset.nlp_topics,
-    "/api/nlp/items": dataset.nlp_items,
 }
 
 # 允许的查询参数：空 = 不接受任何参数
@@ -61,9 +60,14 @@ def dispatch_get(path: str, query: str = ""):
     if path == "/api/versions" or path.startswith("/api/versions/"):
         return VersionAPI(get_hive).get(path, query), False
 
-    # 第四部分：主题分析 / 情感统计 / 改动反馈（Hive 实时查询，不协商缓存）。
-    # 注意顺序：/api/nlp/topics、/api/nlp/items 两个静态端点必须先走 _STATIC_DATA_ROUTES，
-    # 这里只接 stats/、topics/trend、items/feedback、reviews 四组动态前缀。
+    # 第四部分：NLP 汇总 / 主题分析 / 情感统计 / 改动反馈（均为 Hive 实时查询，
+    # 不协商缓存；前端 fetchJson 在接口失败时自动回退 data/nlp/*.js 构建产物）。
+    if path in ("/api/nlp/topics", "/api/nlp/items"):
+        if query:
+            raise ApiError(400, "invalid_request", "此接口不接受查询参数")
+        handler = _nlp_topics if path == "/api/nlp/topics" else _nlp_items
+        return handler(get_hive()), False
+
     if (path.startswith("/api/nlp/stats/")
             or path == "/api/nlp/topics/trend" or path.startswith("/api/nlp/topics/trend/")
             or path.startswith("/api/nlp/items/feedback")
