@@ -1589,3 +1589,51 @@ img { border: 0; }
 }
 
 .topic-head .th-nums i { font-style: normal; }
+
+/* ================================================================ 数据来源条 */
+
+.data-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: #8fa3b3;
+  background: rgba(103, 193, 245, 0.05);
+  border: 1px solid rgba(102, 192, 244, 0.14);
+  border-left: 2px solid rgba(103, 193, 245, 0.45);
+  border-radius: 2px;
+  padding: 7px 12px;
+  margin: 14px 0 0;
+}
+
+.data-banner .src-tag {
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: #67c1f5;
+  background: rgba(103, 193, 245, 0.12);
+  border: 1px solid rgba(103, 193, 245, 0.28);
+  border-radius: 2px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.data-banner.hive-fallback {
+  border-left-color: rgba(224, 133, 133, 0.7);
+  background: rgba(224, 133, 133, 0.06);
+}
+
+.data-banner.hive-fallback .src-tag {
+  color: #e08585;
+  background: rgba(224, 133, 133, 0.12);
+  border-color: rgba(224, 133, 133, 0.32);
+}
+
+.data-banner .tables {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 10.5px;
+  color: #6d8496;
+}
+
+.data-banner .spacer { flex: 1; }

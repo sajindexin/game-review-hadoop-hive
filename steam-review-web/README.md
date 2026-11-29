@@ -26,6 +26,7 @@ steam-review-web/
 ├─ backend/
 │  ├─ common.py          统一错误类型 ApiError
 │  ├─ dataset.py         静态数据集 → JSON 接口（读 data/*.js 并原样返回）
+│  ├─ home.py            首页 /api/index 与 /api/meta 的 Hive 数据源
 │  ├─ versions.py        Hive 版本分析接口
 │  └─ routes.py          GET 路由分发 + 错误映射
 ├─ data/
@@ -40,6 +41,7 @@ steam-review-web/
 ├─ screenshots-nlp/      NLP 洞察页截图（旧静态版）
 ├─ screenshots-vue/      Vue 3 版的四个页面截图
 ├─ docs/
+│  ├─ 首页接入Hive说明.md  index/meta 的 Hive 查询、量纲口径、熔断与 ETag
 │  ├─ Vue3迁移说明.md     前端改造的目录对照、关键决策与验证记录
 │  ├─ NLP前端展示说明.md  11 类主题 + 75 项改动的前端落点、口径与验证记录
 │  ├─ 联调记录-唐宇杰.md  与 agent-retrieval 的真实联调记录（第 7 章用这份）
@@ -48,10 +50,14 @@ steam-review-web/
 │  └─ resp-*.json        本地规则引擎的五类响应
 ├─ test_server.py        问答引擎单元测试
 ├─ test_dataset_api.py   数据接口与源文件一致性测试
+├─ test_home_api.py      首页 Hive 数据源（DuckDB 跑同名 schema）
+├─ test_home_hive_e2e.py 首页 Hive 链路端到端（假客户端 + 真实 HTTP）
 └─ tools/
    ├─ export_web_data.py 从 parquet + 组内 CSV/JSONL 生成 data/ 的导出脚本
    ├─ export_nlp_data.py 从 NLP 模块结果生成 data/nlp/ 的导出脚本
-   └─ test_nlp_page.js   用 CDP 驱动真实点击，验证 NLP 页的筛选与排序
+   ├─ test_nlp_page.js   用 CDP 驱动真实点击，验证 NLP 页的筛选与排序
+   ├─ test_home_page.js  同上，验证首页搜索 / 筛选 / 排序
+   └─ serve_with_fake_hive.py 用 parquet 冒充 Hive 启动，便于无 Tailscale 时联调
 ```
 
 ## 前端技术栈
@@ -89,6 +95,8 @@ python server.py --port 8021
 ```
 
 `site/` 已入库，克隆下来就能跑，不需要 npm。
+
+首页数据源可选：`--data-source auto`（默认，先查 Hive 失败回退静态包）、`hive`（只查 Hive，失败报错）、`static`（只读打包数据）。详见 [docs/首页接入Hive说明.md](docs/首页接入Hive说明.md)。
 
 **方式二：改前端源码（开发模式）**
 
@@ -226,8 +234,8 @@ python -m tools.build_knowledge `
 
 | 接口 | 说明 | 大小 | 缓存 |
 | --- | --- | --- | --- |
-| `GET /api/meta` | 轻量元信息：12 款游戏 + 26 个版本 ID 清单 | 1.7 KB | ETag |
-| `GET /api/index` | 完整总览：游戏、版本、推荐率区间 | 9 KB | ETag |
+| `GET /api/meta` | 轻量元信息：12 款游戏 + 26 个版本 ID 清单（**Hive**） | 1.7 KB | ETag |
+| `GET /api/index` | 完整总览：游戏、版本、推荐率区间（**Hive**） | 9 KB | ETag |
 | `GET /api/patch/<patch_id>` | 单个版本包：趋势、阶段统计、改动条目、评论样本 | 平均 23 KB | ETag |
 | `GET /api/nlp/topics` | 11 类主题情感的四维切片 | 145 KB | ETag |
 | `GET /api/nlp/items` | 75 项官方改动的正/负/中性统计 | 34 KB | ETag |
