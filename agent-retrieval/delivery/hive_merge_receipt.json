@@ -1,0 +1,23 @@
+{
+  "schema": "game_review_upload",
+  "tables": [
+    "game_review_upload.gr_agent_qa_delivery",
+    "game_review_upload.gr_agent_qa_meta",
+    "game_review_upload.gr_agent_qa_topic_stats"
+  ],
+  "checks": {
+    "delivery": 10,
+    "meta": 11,
+    "topic_stats": 3380,
+    "topic_negative_after_zh": 180
+  },
+  "expected": {
+    "delivery": 10,
+    "meta": 11,
+    "topic_stats": 3380
+  },
+  "ok": true,
+  "host": "hive.hujiayuan.com",
+  "merged_at": "2026-11-29 23:52:34",
+  "commit": "4012c65"
+}

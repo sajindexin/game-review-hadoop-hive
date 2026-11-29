@@ -22,8 +22,8 @@ from pyhive import hive
 from thrift.transport import TSocket
 from thrift_sasl import TSaslClientTransport
 
-PROBE_INTERVAL_SEC = 150      # 探测间隔，刻意放长，避免给 Hive 增加负担
-PROBE_TIMEOUT_SEC = 15        # 单次探测 socket 超时
+PROBE_INTERVAL_SEC = 60       # 探测间隔，避免给 Hive 增加负担
+PROBE_TIMEOUT_SEC = 90        # SASL 握手偶发抖动，15s 会把「慢」误判成「挂」
 MAX_WAIT_SEC = 6 * 3600       # 最长守候 6 小时
 NEED_CONSECUTIVE_OK = 2       # 连续两次成功才认为服务真的稳了
 

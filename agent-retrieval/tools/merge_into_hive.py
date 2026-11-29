@@ -39,11 +39,11 @@ TABLE_DELIVERY = f"{SCHEMA}.gr_agent_qa_delivery"
 TABLE_META = f"{SCHEMA}.gr_agent_qa_meta"
 TABLE_TOPIC = f"{SCHEMA}.gr_agent_qa_topic_stats"
 
-# 单次 INSERT ... VALUES 的行数。共享 Hive 由全组共用、HiveServer2 刚重建时很脆弱，
-# 因此刻意用小批 + 表间间隔，避免一次塞入超大 SQL 把服务压垮。
-# 每个 MR 任务约 4 分钟，小批会慢一些，但不会拖垮全组的 Hive。
-BATCH_ROWS = 1200
-TABLE_PAUSE_SEC = 15
+# 单次 INSERT ... VALUES 的行数。每个写任务要启动一次 MR（约 4 分钟），
+# 拆批只会成倍增加总耗时；3,380 行一次性塞入单条 SQL 完全在 HiveServer2
+# 可接受范围内。因此按整表一次写入，把写任务数压到最少（3 张表 = 3 个）。
+BATCH_ROWS = 4000
+TABLE_PAUSE_SEC = 2
 
 
 def _connect():
@@ -65,11 +65,11 @@ def _connect():
     return conn, conn.cursor()
 
 
-def _execute(sql: str, *, retries: int = 2):
+def _execute(sql: str, *, retries: int = 4):
     """每条语句独立连接，避免一次超时后 Thrift 流失步影响后续语句。
 
-    共享 Hive 由全组共用：连接层抖动只做很少的重试，且失败即停，
-    绝不通过反复重连/重跑把 HiveServer2 拖垮。重跑请用断点续跑。
+    共享 HiveServer2 偶发 SASL 握手抖动（TSocket read 0 bytes），并非服务宕机；
+    对连接层异常做有限次短退避重连即可，不应据此判定「Hive 挂了」而停止交付。
     """
     last = None
     for attempt in range(1, retries + 1):
@@ -84,11 +84,13 @@ def _execute(sql: str, *, retries: int = 2):
         except Exception as exc:
             last = exc
             name = type(exc).__name__
-            transient = any(k in name for k in ("Transport", "EOF", "Timeout", "Operational"))
+            # 只重连传输层抖动。OperationalError 多为 SQL 编译/语义错误，
+            # 重试只会掩盖真正原因（例如保留字列名），必须立即抛出。
+            transient = any(k in name for k in ("Transport", "EOF", "Timeout"))
             if not transient or attempt == retries:
                 raise
-            print(f"  [retry {attempt}/{retries}] {name}: {str(exc)[:120]}", flush=True)
-            time.sleep(3)
+            print(f"  [retry {attempt}/{retries}] {name}: {str(exc)[:200]}", flush=True)
+            time.sleep(4)
         finally:
             if conn is not None:
                 try:
@@ -132,7 +134,8 @@ def _insert_values(table: str, columns: list[str], rows: list[tuple], label: str
         values = ",".join(
             "(" + ",".join(_lit(v) for v in row) + ")" for row in batch
         )
-        sql = f"INSERT INTO TABLE {table} ({','.join(columns)}) VALUES {values}"
+        col_list = ",".join(f"`{c}`" for c in columns)
+        sql = f"INSERT INTO TABLE {table} ({col_list}) VALUES {values}"
         t0 = time.time()
         _execute(sql, retries=1)
         done += len(batch)
@@ -227,18 +230,21 @@ def main() -> int:
         except Exception as exc:
             print(f"  drop {t}: {type(exc).__name__}", flush=True)
 
+    # 列名一律用反引号：rows / columns / value 等都是 Hive 保留字，
+    # 不加反引号会在 CREATE TABLE 阶段直接 ParseException（statusCode=3）。
     specs = [
         (TABLE_DELIVERY, """CREATE TABLE {t} (
-            file STRING, rows STRING, columns STRING, sha256 STRING, source STRING, note STRING
+            `file` STRING, `rows` STRING, `columns` STRING,
+            `sha256` STRING, `source` STRING, `note` STRING
         ) STORED AS TEXTFILE""",
          ["file", "rows", "columns", "sha256", "source", "note"], delivery_rows, "delivery"),
         (TABLE_META, """CREATE TABLE {t} (
-            metric STRING, value STRING, source STRING
+            `metric` STRING, `value` STRING, `source` STRING
         ) STORED AS TEXTFILE""",
          ["metric", "value", "source"], meta_flat, "meta"),
         (TABLE_TOPIC, """CREATE TABLE {t} (
-            patch_id STRING, language STRING, phase STRING, aspect STRING,
-            name STRING, sentiment STRING, cnt INT
+            `patch_id` STRING, `language` STRING, `phase` STRING, `aspect` STRING,
+            `name` STRING, `sentiment` STRING, `cnt` INT
         ) STORED AS TEXTFILE""",
          topic_cols, topic_values, "topic_stats"),
     ]

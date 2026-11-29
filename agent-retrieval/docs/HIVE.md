@@ -337,18 +337,24 @@ WHERE language='chinese' AND phase='after' AND sentiment='negative'
 GROUP BY name ORDER BY n DESC LIMIT 5;
 ```
 
-> 共享 Hive 上每个写任务（INSERT）需要启动一次 MR，约 4 分钟；脚本按批
-> 合并 VALUES 以减少任务数，每张表先 `DROP` 再 `CREATE` 再写入，因此中断后
-> 重跑是幂等的，不会重复插数据。写语句不做重试（避免「服务端已写入、
-> 客户端以为超时」造成重复），失败即停，下次重跑整表重建。
+> 共享 Hive 上每个写任务（INSERT）需要启动一次 MR，约 4 分钟。**拆批只会
+> 成倍增加总耗时**，因此 3,380 行主题统计按整表一次写入，三张表共 3 个写任务。
+> 每张表先 `DROP` 再 `CREATE` 再写入，中断后重跑是幂等的，不会重复插数据。
+> 写语句不做重试（避免「服务端已写入、客户端以为超时」造成重复），失败即停，
+> 下次重跑整表重建。
+>
+> **排障要点：`TSocket read 0 bytes` / `read timeout` 不等于 Hive 宕机。**
+> 共享 HiveServer2 的 SASL 握手会偶发抖动（同一时刻换个连接就能 `SELECT 1`
+> 成功），端口始终可达。此前把 15 秒 socket 超时的探测失败误判成「Hive 挂了」，
+> 空等了很久。正确做法是：socket 超时给到 5~10 分钟，连接层异常做有限次
+> 短退避重连（`merge_into_hive.py` 已内置），不要据此停止交付或反复重启服务。
 >
 > 不要开 `hive.exec.mode.local.auto=true`，该集群没有配置
 > `mapreduce.cluster.local.dir`，本地模式会直接报错。
 >
-> 共享 Hive 由全组共用、HiveServer2 重建后较脆弱。批量写入可能导致服务
-> 暂时不响应，此时用 `tools/merge_when_hive_up.py` 低频守候：每隔 150 秒只做
-> 一次短超时的 `SELECT 1`，连续两次成功后自动执行上面的合并脚本，日志写到
-> `data_hive/hive_merge_watch.log`。服务不可用时该脚本不产生任何写入任务。
+> 若确实需要等队友重建服务，可用 `tools/merge_when_hive_up.py` 低频守候：
+> 每 60 秒做一次 `SELECT 1`（探测 socket 超时 90 秒），连续两次成功后自动执行
+> 合并脚本，日志写到 `data_hive/hive_merge_watch.log`。
 
 ```powershell
 python -m tools.merge_when_hive_up --data data_hive --commit <提交号>
