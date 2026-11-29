@@ -48,6 +48,9 @@ TABLES: dict[str, str] = {
     "lexicon_global": "lexicon_global",
     "nlp_item_sentiment": "nlp_item_sentiment_detail",
     "nlp_topic_detail": "nlp_topic_detail_zh",
+    # 英文主题明细与中文同构（review_id/appid/.../name_zh/sentiment/...），
+    # 由 nlp-topic-sentiment 模块的英文词表单独标注，行数不同，不能混用。
+    "nlp_topic_detail_en": "nlp_topic_detail_en",
 }
 
 # 交付包里的相对路径（DeliveryRepo 用）
@@ -64,6 +67,7 @@ DELIVERY_FILES: dict[str, str] = {
     "lexicon_global": "04_agent/lexicon_global.parquet",
     "nlp_item_sentiment": "06_nlp/nlp_item_sentiment_detail.parquet",
     "nlp_topic_detail": "06_nlp/nlp_topic_detail_zh.parquet",
+    "nlp_topic_detail_en": "06_nlp/nlp_topic_detail_en.parquet",
 }
 
 # Hive 里 `SELECT *` 会把列名带成 `表名.列名`（还会撞同名列），所以逐列显式声明 + 别名。
@@ -101,6 +105,9 @@ TABLE_COLUMNS: dict[str, list[str]] = {
     "nlp_topic_detail": ["review_id", "appid", "game_name", "created_date", "game_version",
                          "aspect", "name_zh", "sentiment", "confidence", "sentiment_word",
                          "evidence"],
+    "nlp_topic_detail_en": ["review_id", "appid", "game_name", "created_date", "game_version",
+                            "aspect", "name_zh", "sentiment", "confidence", "sentiment_word",
+                            "evidence"],
 }
 
 CORPUS_COLUMNS = [
@@ -635,19 +642,58 @@ class HiveRepo(BaseRepo):
             "lexicon_global": self.table("lexicon_global"),
             "nlp_item_sentiment": self.table("nlp_item_sentiment"),
             "nlp_topics": self.table("nlp_topic_detail"),
+            "nlp_topics_en": self.table("nlp_topic_detail_en"),
         }
 
     # ---- NLP ---------------------------------------------------------
     def nlp_item_sentiment(self) -> list[dict]:
         return self.select_all("nlp_item_sentiment", max_rows=5000, cache_ttl=300)
 
-    def nlp_topic_counts(self) -> list[dict]:
-        """53.5 万行主题明细在 Hive 侧聚合，别拉回本地。"""
+    def nlp_topic_counts(self, language: str = "chinese") -> list[dict]:
+        """主题明细在 Hive 侧聚合，别把 53.5 万 / 112 万行拉回本地。
+
+        中文走 `gr_nlp_topic_detail_zh`，英文走 `gr_nlp_topic_detail_en`；
+        两套词表独立标注，行数不同，必须分行标 language 后分别落盘。
+        """
+        is_en = language == "en"
+        logical = "nlp_topic_detail_en" if is_en else "nlp_topic_detail"
         sql = (f"SELECT appid AS appid, aspect AS aspect, MAX(name_zh) AS name_zh, "
                f"sentiment AS sentiment, COUNT(*) AS n "
-               f"FROM {self.table('nlp_topic_detail')} "
+               f"FROM {self.table(logical)} "
                f"GROUP BY appid, aspect, sentiment")
-        return self.query(sql, max_rows=2000, cache_ttl=3600)
+        rows = self.query(sql, max_rows=2000, cache_ttl=3600)
+        label = "en" if is_en else "chinese"
+        return [{**row, "language": label} for row in rows]
+
+    def nlp_topic_window_daily(self, language: str = "chinese",
+                               windows: list[dict] | None = None) -> list[dict]:
+        """按 (appid, created_date, aspect, sentiment) 聚合，只保留落在版本窗口内的日期。
+
+        主题明细表没有 patch_id / window_bucket；共享 Hive 的 Tez 会拒绝 JOIN 版本，
+        因此改成在 WHERE 里列出 26 个版本窗口，日期 -> window_bucket 的映射交给
+        `src.nlp.compile_topic_windows()` 在 Python 侧完成。
+        """
+        clauses: list[str] = []
+        for w in windows or []:
+            appid = as_str(w.get("appid")).strip()
+            start = as_str(w.get("window_start"))[:10]
+            end = as_str(w.get("window_end"))[:10]
+            if not (appid and start and end):
+                continue
+            clauses.append(
+                f"(appid = {literal(appid)} AND created_date >= {literal(start)} "
+                f"AND created_date <= {literal(end)})")
+        if not clauses:
+            return []
+        is_en = language == "en"
+        logical = "nlp_topic_detail_en" if is_en else "nlp_topic_detail"
+        sql = (f"SELECT appid AS appid, created_date AS created_date, aspect AS aspect, "
+               f"MAX(name_zh) AS name_zh, sentiment AS sentiment, COUNT(*) AS n "
+               f"FROM {self.table(logical)} WHERE {' OR '.join(clauses)} "
+               f"GROUP BY appid, created_date, aspect, sentiment")
+        rows = self.query(sql, max_rows=200000, cache_ttl=3600)
+        label = "en" if is_en else "chinese"
+        return [{**row, "language": label} for row in rows]
 
 
 class DeliveryRepo(BaseRepo):
@@ -731,19 +777,65 @@ class DeliveryRepo(BaseRepo):
                 "patches": DELIVERY_FILES["patches"], "items": DELIVERY_FILES["items"],
                 "metrics": DELIVERY_FILES["metrics_compare"],
                 "verified": DELIVERY_FILES["verified"],
-                "corpus": DELIVERY_FILES["corpus"]}
+                "corpus": DELIVERY_FILES["corpus"],
+                "nlp_item_sentiment": DELIVERY_FILES["nlp_item_sentiment"],
+                "nlp_topics": DELIVERY_FILES["nlp_topic_detail"],
+                "nlp_topics_en": DELIVERY_FILES["nlp_topic_detail_en"]}
 
     # ---- NLP ---------------------------------------------------------
     def nlp_item_sentiment(self) -> list[dict]:
         return self.read("nlp_item_sentiment")
 
-    def nlp_topic_counts(self) -> list[dict]:
-        """交付包里是 53.5 万行明细，这里用 pandas 聚合出同样的计数。"""
-        path = self.table_path("nlp_topic_detail")
+    def nlp_topic_counts(self, language: str = "chinese") -> list[dict]:
+        """交付包里是明细行，这里用 pandas 聚合出与 Hive 侧一致的计数。
+
+        交付包没有英文表时返回空列表（由构建器如实标注该语言不可用），
+        不能悄悄拿中文表冒充英文结果。
+        """
+        is_en = language == "en"
+        logical = "nlp_topic_detail_en" if is_en else "nlp_topic_detail"
+        try:
+            path = self.table_path(logical)
+        except FileNotFoundError:
+            return []
         frame = pd.read_parquet(path, columns=["appid", "aspect", "name_zh", "sentiment"])
         grouped = (frame.groupby(["appid", "aspect", "name_zh", "sentiment"], dropna=False)
                    .size().reset_index(name="n"))
-        return grouped.to_dict("records")
+        label = "en" if is_en else "chinese"
+        return [{**row, "language": label} for row in grouped.to_dict("records")]
+
+    def nlp_topic_window_daily(self, language: str = "chinese",
+                               windows: list[dict] | None = None) -> list[dict]:
+        """交付包离线核对路径：同样按日聚合出版本窗口内的主题明细计数。"""
+        specs = []
+        for w in windows or []:
+            appid = as_str(w.get("appid")).strip()
+            start = as_str(w.get("window_start"))[:10]
+            end = as_str(w.get("window_end"))[:10]
+            if appid and start and end:
+                specs.append((appid, start, end))
+        if not specs:
+            return []
+        is_en = language == "en"
+        logical = "nlp_topic_detail_en" if is_en else "nlp_topic_detail"
+        try:
+            path = self.table_path(logical)
+        except FileNotFoundError:
+            return []
+        frame = pd.read_parquet(
+            path, columns=["appid", "created_date", "aspect", "name_zh", "sentiment"])
+        appid_s = frame["appid"].astype(str)
+        date_s = frame["created_date"].astype(str).str[:10]
+        mask = pd.Series(False, index=frame.index)
+        for appid, start, end in specs:
+            mask |= (appid_s == appid) & (date_s >= start) & (date_s <= end)
+        frame = frame[mask]
+        if frame.empty:
+            return []
+        grouped = (frame.groupby(["appid", "created_date", "aspect", "name_zh", "sentiment"],
+                                 dropna=False).size().reset_index(name="n"))
+        label = "en" if is_en else "chinese"
+        return [{**row, "language": label} for row in grouped.to_dict("records")]
 
 
 def _load_hive_client() -> Any:

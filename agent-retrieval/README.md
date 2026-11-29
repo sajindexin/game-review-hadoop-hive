@@ -19,7 +19,7 @@
 | 48 道验收题 | `eval/acceptance.jsonl`、`eval/run_acceptance.py` | 覆盖数字、已复核原文、语言/阶段筛选、条目相关度、空态、拒答；**当前 48/48 通过** |
 | 联调说明 | [`docs/HANDOFF_WEB.md`](docs/HANDOFF_WEB.md) | 给 Web 端的 5 分钟接入清单 |
 | **Hive 构建产物** | [`docs/HIVE.md`](docs/HIVE.md)、`tools/build_from_hive.py` | 从 `game_review_upload.gr_*` 生成同格式 `data_hive/`，`--data data_hive` 直接跑 |
-| **主题与情感问答** | `src/nlp.py`、`data_hive/nlp.json` | “玩家在讨论什么/差评集中在哪”→ `route.intent=topic`，数字来自 Hive NLP 聚合 |
+| **主题与情感问答** | `src/nlp.py`、`data_hive/nlp.json` | `topic` / `topic_change` 意图；按 `window_bucket` 分阶段、按中英分表筛选语言，返回结构化 `topic_stats` |
 | 接口说明 | [`docs/API.md`](docs/API.md) | 完整字段与错误码 |
 | 设计说明 | [`docs/DESIGN.md`](docs/DESIGN.md) | 数据流、打分、证据分级、防幻觉策略 |
 
@@ -41,6 +41,7 @@ python -m src.cli ask "为什么艾尔登法环 1.12 差评变多了？"
 
 # 3) 启动 HTTP 服务（自带演示页 http://127.0.0.1:8000/ 和 OpenAPI 文档 /docs）
 python -m src.cli serve --port 8000
+#    或双击 start.bat：它读同一个 GRA_DATA_DIR，默认自动探测 data/ 或 data_hive/
 
 # 4) 跑 48 道验收题，生成 eval/REPORT.md
 python eval/run_acceptance.py
@@ -61,11 +62,19 @@ python eval/run_acceptance.py
 ```powershell
 # 前置：加入项目 Tailscale；仓库根目录有 hive_service/；装 requirements-hive.txt
 $env:HIVE_HOST='hive.hujiayuan.com'; $env:HIVE_PORT='10000'; $env:HIVE_AUTH='NONE'
+$env:HIVE_USERNAME='tyj'      # 非 ASCII 系统用户名会让 Tez 的 GROUP BY 失败
 
-python -m tools.build_from_hive --out data_hive     # 约 10–12 秒
-python -m src.cli --data data_hive serve --port 8000
+python -m tools.build_from_hive --out data_hive     # 语料走缓存约 1 分钟；NLP 中英双表约 2–4 分钟
+$env:GRA_DATA_DIR='data_hive'
+python -m src.cli --data data_hive serve --port 8000   # 或直接 start.bat
 python eval/run_acceptance.py --data data_hive      # 48/48
 ```
+
+构建器同时读中文 `gr_nlp_topic_detail_zh` 与英文 `gr_nlp_topic_detail_en`，
+并按 26 个版本窗口编译主题统计；`nlp.json` 里条目情感保留 `window_bucket`，
+因此回答能按「更新前 / 发布当天 / 更新后」和「中文 / 英文」分别取数。
+`start.bat` 与 CLI / API 共用 `GRA_DATA_DIR`，只构建 Hive 索引也能直接启动，
+不再固定检查 `data/meta.json`。
 
 产物与 `data/` 同格式，`Agent` / `Router` / `API` 一行不用改。没有 Tailscale 时，可以用桌面那份
 `Parquet交付_数据入仓` 走 `--source parquet` 核对同一套产物。连接配置、表清单、归一化规则和排错见
@@ -76,7 +85,8 @@ python eval/run_acceptance.py --data data_hive      # 48/48
 一次提问会走四步，**每一步都留下可核对的痕迹**：
 
 1. **路由**：LLM 输出结构化 JSON（`intent / phases / item_ids / language / ranking`），
-   失败或未配置时退回确定性规则；模型只做路由，不生成数字和原文；
+   失败或未配置时退回确定性规则；意图含 `topic` / `topic_change`，但「改动了哪些方面」
+   仍归公告、「原话有哪些」仍归原文；模型只做路由，不生成数字和原文；
 2. **定位实体**：版本仍用确定性规则识别（`1.12` / `Deep Freeze` / `7.33`），条目优先用路由结果，
    没有再用别名词典兜底；
 3. **调工具**：
@@ -177,6 +187,28 @@ $env:GRA_LLM_BASE_URL="https://api.deepseek.com/v1"  # 可选，OpenAI 兼容即
    因此“回答自然度”不会像自由生成那么高，但每个数字和引文都能核对。
 5. **条目别名决定召回**：像 GTA「保金执法事务所」在窗口样本里没有任何中文提及，
    问它会明确返回“暂无已复核引文”，不会拿整款游戏的评测凑数（这是修过的行为）。
+6. **条目情感不按语种拆分**：`gr_nlp_item_sentiment_detail` 没有语种列，1,593 条里
+   1,585 条是中文证据，因此条目层只按 `window_bucket` 分阶段；语种筛选只作用于
+   中 / 英两套主题明细。回答与 `topic_stats.notes` 都会写明这一限制，不假装已按语种过滤。
+
+## 与 main 分支 / Web 前端的接口契约对齐（PR #17 审查修复）
+
+从 Hive 构建 `data_hive/` 不改 `Agent` / `Router` / `API` 契约，并补齐 main 与 Vue 问答页
+已经在用的主题问答约定。`README.md` 与 `src/router.py` 已按下列口径同步，避免与 main 的
+公告 / 原文 / 主题变化问答产生分叉：
+
+| 能力 | 意图 | 说明 |
+|---|---|---|
+| 官方改动查询 | `announcement` | 「这次更新主要改动了哪些方面？」返回 75 项改动清单，不再被主题统计抢走 |
+| 评测原文查询 | `review` | 「玩家讨论姜岛的原话有哪些？」走 469 条已复核引文 / 6.2 万条窗口样本 |
+| 指标 / 混合 / 归因 / 排行 | `metric` / `mixed` / `why` / `ranking` | 原有行为全部保留 |
+| 主题分布 | `topic` | 按 `window_bucket` 阶段 + 中英语言筛选，返回结构化 `topic_stats` |
+| 主题变化 | `topic_change` | 「更新后哪些方面的负面反馈增加了？」对比 `pre_14d` / `post_14d` |
+| 结构化返回 | — | 顶层 `topic_stats` + `citations[].type="topic"`，Web 适配层 `adapt_agent_response()` 转成 `topic_stats` / `topic_citations` |
+
+`data_hive/nlp.json` 新增的 `by_window`、`topics.{chinese,en}`、`topic_windows` 都是增量字段；
+旧的 `data/` 基线（没有 `nlp.json`）仍能启动，主题问答返回带说明的空态而不会报错。
+完整字段见 [`docs/API.md`](docs/API.md)「主题 / 情感类问题」一节。
 
 ## 和 Web 端联调
 
@@ -216,7 +248,7 @@ agent-retrieval/
 │   ├── dense.py                # 向量编码（hash 兜底 / BGE 可选）
 │   ├── catalog.py              # 版本目录、指标表、版本号解析
 │   ├── hive_repo.py            # Hive 取数层（hive_service / Parquet 交付包两种后端）
-│   ├── nlp.py                  # 主题分布 + 条目情感（topic 意图用）
+│   ├── nlp.py                  # 主题/条目情感（window_bucket 分阶段 + 中英分表，topic / topic_change）
 │   ├── retrieval.py            # 评测/已复核引文/公告检索、候选条目
 │   ├── agent.py                # 路由 -> 工具 -> 模板作答
 │   ├── router.py               # LLM 结构化路由 + 规则兜底

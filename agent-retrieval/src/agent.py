@@ -201,15 +201,20 @@ class Agent:
                 segments.append(text)
                 citations.extend(cits)
 
-        if intent == "topic":
-            text, cits, nums = self._topic_block(patch, appid, question, len(citations) + 1)
+        if intent in ("topic", "topic_change"):
+            text, cits, nums, topic_stats = self._topic_block(
+                patch, appid, question, len(citations) + 1,
+                phases=phases, language=lang, intent=intent)
             tool_log.append({"name": "summarize_topics",
-                             "args": {"patch_id": patch["patch_id"], "appid": appid},
+                             "args": {"patch_id": patch["patch_id"], "appid": appid,
+                                      "phases": phases, "language": lang, "intent": intent},
                              "status": "ok" if cits else "missing"})
             if text:
                 segments.append(text)
                 citations.extend(cits)
                 numbers.extend(nums)
+            # Web 前端契约：topic / topic_change 返回结构化 topic_stats + type="topic" 引文
+            result["topic_stats"] = topic_stats
 
         want_review = intent in ("review", "mixed", "why")
         if want_review:
@@ -533,21 +538,70 @@ class Agent:
         return "\n".join(parts), cits
 
     def _topic_block(self, patch: dict, appid: str | None, question: str,
-                     cite: int) -> tuple[str, list[dict], list[dict]]:
-        """玩家讨论主题 / 情感分布：数字来自 Hive 的 NLP 聚合，不含逐条引文。"""
+                     cite: int, *, phases: list[str] | None = None,
+                     language: str | None = None,
+                     intent: str = "topic") -> tuple[str, list[dict], list[dict], dict]:
+        """玩家讨论主题 / 情感分布：按阶段 + 语言取数，并返回结构化 topic_stats。
+
+        条目情感严格按 `window_bucket` 筛选（默认排除窗口外）；主题明细按中/英
+        两套词表分别统计，并在回答与 topic_stats 里写明统计范围与已知限制。
+        """
         nlp = getattr(self.kb, "nlp", None)
+        scope = (nlp.scope(language, phases) if nlp is not None else
+                 {"language": "all", "language_label": "中文 + 英文",
+                  "window_buckets": [], "window_labels": [],
+                  "include_out_of_window": False})
+        topic_scope = ("patch_window" if (nlp is not None and nlp.topic_windows)
+                       else "game_full_timeline")
+        topic_scope_label = "该版本窗口内" if topic_scope == "patch_window" else "该游戏全时间线"
+        stats: dict[str, Any] = {
+            "method": "hive_nlp", "intent": intent,
+            "patch_id": patch["patch_id"], "appid": str(appid or patch["appid"]),
+            "language": scope["language"], "language_label": scope["language_label"],
+            "phases": list(phases or []),
+            "window_buckets": scope["window_buckets"],
+            "window_labels": scope["window_labels"],
+            "include_out_of_window": scope["include_out_of_window"],
+            "item_scope": "patch_window_bucket",
+            "topic_scope": topic_scope, "topic_scope_label": topic_scope_label,
+            "rows": [], "items": [],
+            "notes": [
+                "条目情感来自 gr_nlp_item_sentiment_detail 的 window_bucket，按所选阶段统计，默认排除窗口外",
+                "条目情感明细以中文证据为主（1,585/1,593 条），未提供条目级语种筛选",
+                "中文 / 英文主题明细是两套独立词表，按所选语言分别取数，不可混用",
+            ],
+        }
         if nlp is None or not nlp.available:
-            return "", [], []
+            stats["notes"].append("未加载 nlp.json，主题统计不可用")
+            return "", [], [], stats
+
         patch_id = patch["patch_id"]
+        game_appid = str(appid or patch["appid"])
         titles = {it["item_id"]: it["title"] for it in self.catalog.items_of(patch_id)}
         negative_focus = bool(re.search(r"差评|吐槽|负面|不满|抱怨", question))
-        item_rows = nlp.patch_summary(patch_id, limit=4)
-        topic_rows = nlp.game_topics(str(appid or patch["appid"]), limit=5,
-                                     sentiment="negative" if negative_focus else None)
-        if not item_rows and not topic_rows:
-            return "", [], []
+        item_rows = nlp.patch_summary(patch_id, limit=4, phases=phases)
+        topic_rows = nlp.game_topics(game_appid, limit=5,
+                                     sentiment="negative" if negative_focus else None,
+                                     language=language, patch_id=patch_id, phases=phases)
+        change_rows = nlp.aspect_change(patch_id, limit=6) if intent == "topic_change" else []
+        # 整个版本的窗口外明细合计，不是「只列出前 4 项」的合计
+        excluded = nlp.patch_out_of_window_rows(patch_id)
 
-        parts: list[str] = []
+        stats["excluded_out_of_window_rows"] = excluded
+        stats["item_rows_in_scope"] = sum(int(r["total"]) for r in item_rows)
+        stats["topic_rows_in_scope"] = sum(int(r["count"]) for r in topic_rows)
+        stats["items"] = item_rows
+        if topic_scope == "game_full_timeline":
+            stats["notes"].append("主题明细未编译版本窗口，当前按该游戏全时间线统计")
+        if scope["language"] == "en" and not nlp.topics_by_lang.get("en"):
+            stats["notes"].append("英文主题表不可用，未用中文表冒充英文结果")
+        if scope["language"] == "all":
+            stats["notes"].append("未指定语种，主题统计为中文 + 英文两套词表合计")
+
+        lang_txt = scope["language_label"]
+        window_txt = "、".join(scope["window_labels"]) or "窗口内三段"
+        parts = [f"统计口径：{lang_txt}；{window_txt}；条目情感按版本窗口分桶"
+                 f"（已排除窗口外 {excluded} 条）；主题统计范围：{topic_scope_label}。"]
         numbers: list[dict] = []
         if item_rows:
             listed = "；".join(
@@ -555,27 +609,45 @@ class Agent:
                 for r in item_rows)
             total = sum(r["total"] for r in item_rows)
             negative = sum(r["negative"] for r in item_rows)
-            parts.append(f"玩家反馈主题（{patch['patch_name']} 有情感标注的改动 {len(item_rows)} 项，"
-                         f"共 {total} 条，其中负面 {negative} 条）：{listed}。")
+            parts.append(f"{patch['patch_name']} 在该口径下有情感标注的改动 {len(item_rows)} 项，"
+                         f"共 {total} 条，其中负面 {negative} 条：{listed}。")
             numbers.append({"label": "情感标注评测条数", "value": total, "display": f"{total:,}",
-                            "unit": "条", "sample": total, "language_group": "all"})
+                            "unit": "条", "sample": total, "language_group": scope["language"]})
+        if change_rows:
+            listed = "；".join(
+                f"{r['label']} 负面 {r['before_negative']} → {r['after_negative']} 条"
+                f"（{'增加' if r['delta_negative'] > 0 else '减少' if r['delta_negative'] < 0 else '持平'}"
+                f" {abs(r['delta_negative'])}）"
+                for r in change_rows[:4])
+            parts.append(f"更新前 / 更新后负面反馈变化（按条目情感 window_bucket 对比）：{listed}。")
+            stats["rows"] = change_rows
         if topic_rows:
             label = "负面讨论最多" if negative_focus else "讨论最多"
             listed = "；".join(f"{r['label']} {r['count']:,} 条（负面 {r['negative_share']:.0%}）"
                               for r in topic_rows)
             sample = sum(r["count"] for r in topic_rows)
-            parts.append(f"全游戏维度{label}的主题：{listed}。")
+            parts.append(f"{lang_txt}主题{label}：{listed}。")
             numbers.append({"label": "主题讨论样本", "value": sample,
                             "display": f"{sample:,}", "unit": "条", "sample": sample,
-                            "language_group": "all"})
+                            "language_group": scope["language"]})
+            if not change_rows:
+                stats["rows"] = topic_rows
+        if not item_rows and not topic_rows and not change_rows:
+            stats["notes"].append("所选阶段 / 语言下没有可用的 NLP 统计")
+            parts.append("该口径下暂无可用的主题与情感统计，请换一个更新阶段或语种再试。")
 
+        table = ("gr_nlp_topic_detail_en" if scope["language"] == "en"
+                 else "gr_nlp_topic_detail_zh / gr_nlp_topic_detail_en")
         citation = {
             "id": cite, "type": "topic", "title": "玩家讨论主题与情感分布",
-            "detail": "按条目与主题聚合的 NLP 统计（不是逐条引文）",
-            "source": "Hive NLP 主题/情感分析（game_review_upload.gr_nlp_*）",
+            "detail": (f"{lang_txt} · {window_txt} · 条目按 window_bucket 筛选"
+                       f"（排除窗口外 {excluded} 条） · 主题范围 {topic_scope_label}"
+                       "（NLP 统计，不是逐条引文）"),
+            "source": (f"Hive NLP：game_review_upload.gr_nlp_item_sentiment_detail + "
+                       f"game_review_upload.{table}"),
             "url": patch.get("source_url", ""), "snippet": "",
         }
-        return "".join(parts) + f"[{cite}]", [citation], numbers
+        return "\n".join(parts) + f"[{cite}]", [citation], numbers, stats
 
     def _review_block(self, quotes: list[dict], start: int, item: dict | None,
                       sort_label: str = "按相关度排序", verified: bool = False) -> tuple[str, list[dict]]:

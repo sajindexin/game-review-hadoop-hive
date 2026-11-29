@@ -184,30 +184,65 @@ Base URL：`http://127.0.0.1:8000`（启动：`python -m src.cli serve --port 80
 }
 ```
 
-### 主题 / 情感类问题（intent=topic）
+### 主题 / 情感类问题（intent=topic / topic_change）
 
-问“玩家在讨论什么 / 关注哪些方面 / 差评集中在哪 / 情绪如何”时，`route.intent="topic"`，
-走 Hive NLP 聚合（不进逐条引文检索）：
+| 意图 | 触发 | 说明 |
+|---|---|---|
+| `topic` | “玩家主要在讨论什么”“关注哪些方面”“情绪如何”“口碑分布” | 主题与情感分布统计 |
+| `topic_change` | “更新后哪些方面的负面反馈增加了？” | 更新前 / 更新后负面反馈变化，返回结构化 `topic_stats` |
+
+**公告和原文不被抢走**：「这次更新主要改动了哪些方面？」是 `announcement`，
+「玩家讨论姜岛的原话有哪些？」是 `review`；只有明确问主题/情感分布才走 `topic`。
+
+#### 两个必带的筛选维度（PR #17 审查修复）
+
+- **阶段**：`gr_nlp_item_sentiment_detail` 的 `window_bucket`
+  （`pre_14d` / `release_day` / `post_14d` / `out_of_window`）按 `phase` 或问题里的
+  “更新前 / 发布当天 / 更新后”筛选，**默认排除窗口外**。例如星露谷 1.5 的真实分布是
+  更新前 1 条、发布当天 0 条、更新后 4 条、窗口外 759 条；问“更新后”只返回 4 条，
+  不再把 759 条窗口外明细混进来。
+- **语言**：中文走 `gr_nlp_topic_detail_zh`（全量 535,623 行），英文走
+  `gr_nlp_topic_detail_en`（全量 1,120,567 行），两套词表独立标注，
+  按 `language` / 问题里的“中文 / 英文”取数并标明统计范围；未指定语种时为两套合计。
+  条目情感明细本身以中文证据为主（1,585/1,593 条），**不提供条目级语种筛选**，
+  这一限制会写进 `topic_stats.notes` 和回答里。
+
+主题明细表没有 `patch_id` / `window_bucket`，构建时按 `created_date` 把按日聚合结果
+归入 26 个版本窗口，编译成 `nlp.json` 的 `topic_windows`，因此主题统计也能按阶段取数；
+若该部分不可用会退化成“该游戏全时间线”，并在 `topic_stats.topic_scope` 里如实标注。
+
+#### 响应契约（与 Web 前端 `server.py::adapt_agent_response` 对齐）
+
+`route.intent` 为 `topic` / `topic_change` 时，顶层额外返回 `topic_stats`，
+`citations` 里的 `type="topic"` 引用会被适配层转成 `topic_citations`：
 
 ```json
-{"question": "差评主要集中在哪些方面？", "patch_id": "steam_2358720_20241214"}
-```
-
-返回 `answer` + `numbers`（情感标注条数、主题样本量）+ 一条 `type="topic"` 的引用：
-
-```json
-"numbers": [{"label": "情感标注评测条数", "value": 20, "display": "20", "unit": "条", "sample": 20, "language_group": "all"}],
-"citations": [{"id": 1, "type": "topic", "title": "玩家讨论主题与情感分布",
-               "detail": "按条目与主题聚合的 NLP 统计（不是逐条引文）",
-               "source": "Hive NLP 主题/情感分析（game_review_upload.gr_nlp_*）",
-               "url": "https://steamcommunity.com/games/2358720/announcements/detail/...", "snippet": ""}],
-"evidence_status": "none"
+{
+  "route": {"intent": "topic", "phases": ["after"], "language": "en"},
+  "answer": "统计口径：英文；更新后 14 天；条目情感按版本窗口分桶（已排除窗口外 759 条）…[1]",
+  "numbers": [{"label": "情感标注评测条数", "value": 4, "unit": "条", "language_group": "en"}],
+  "citations": [{"id": 1, "type": "topic", "title": "玩家讨论主题与情感分布",
+                 "detail": "英文 · 更新后 14 天 · 条目按 window_bucket 筛选（NLP 统计，不是逐条引文）",
+                 "source": "Hive NLP：game_review_upload.gr_nlp_item_sentiment_detail + game_review_upload.gr_nlp_topic_detail_en",
+                 "url": "https://steamcommunity.com/...", "snippet": ""}],
+  "topic_stats": {
+    "method": "hive_nlp", "intent": "topic", "patch_id": "...", "appid": "413150",
+    "language": "en", "language_label": "英文",
+    "phases": ["after"], "window_buckets": ["post_14d"], "window_labels": ["更新后 14 天"],
+    "include_out_of_window": false, "excluded_out_of_window_rows": 759,
+    "item_scope": "patch_window_bucket", "topic_scope": "patch_window",
+    "topic_scope_label": "该版本窗口内",
+    "item_rows_in_scope": 4, "topic_rows_in_scope": 166779,
+    "rows": [{"aspect": "content", "label": "内容 / 玩法", "count": 166779}],
+    "items": [], "notes": ["条目情感明细以中文证据为主，未提供条目级语种筛选"]
+  },
+  "evidence_status": "none"
+}
 ```
 
 前端注意：`type="topic"` 是**统计**不是原文，别按 `review` 渲染成“玩家原话”；
-它没有 `review_id`，`links.stats` 仍可跳版本页。数据来自 `data_hive/nlp.json`
-（条目情感 16 个版本 / 30 项，主题 12 款游戏 / 132 个方面）；`data/` 没有这个文件时，
-该类问题会返回空态而不是报错。
+它没有 `review_id`，`links.stats` 仍可跳版本页。数据来自 `data_hive/nlp.json`；
+`data/` 没有该文件时，该类问题返回空态并在 `topic_stats.notes` 说明原因。
 
 ### status 约定
 

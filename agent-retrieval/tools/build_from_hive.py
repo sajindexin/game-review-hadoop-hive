@@ -29,7 +29,7 @@ from src.hive_repo import (  # noqa: E402
     EXPECTED_ROWS, as_str, global_synonym_groups, normalize_corpus, normalize_items,
     normalize_lexicon_items, normalize_metrics, normalize_patches, normalize_verified, open_repo,
 )
-from src.nlp import build_payload as build_nlp_payload  # noqa: E402
+from src.nlp import build_payload as build_nlp_payload, compile_topic_windows  # noqa: E402
 from src.tokenize import tokenize  # noqa: E402
 from tools.build_knowledge import build_catalog  # noqa: E402
 
@@ -127,18 +127,52 @@ def build(out: Path, source: str | None, delivery_dir: str | None, data_version:
     verified_bm25.save(out / "verified_bm25.pkl")
 
     print("汇总 NLP 主题与条目情感 ...", flush=True)
+    # 主题明细表没有 patch_id / window_bucket，用版本窗口把按日聚合结果归类到阶段
+    patch_windows = [
+        {"appid": p.get("appid"), "patch_id": p.get("patch_id"),
+         "release_date": p.get("release_date"), "window_start": p.get("window_start"),
+         "window_end": p.get("window_end")}
+        for p in patches
+    ]
+    nlp_source = dict(repo.describe() or {})
+    nlp_warnings: list[str] = []
+    item_rows: list[dict] = []
+    topic_rows: list[dict] = []
+    daily_rows: list[dict] = []
     try:
-        nlp_payload = build_nlp_payload(repo.nlp_item_sentiment(), repo.nlp_topic_counts(),
-                                        repo.describe())
-    except Exception as exc:  # noqa: BLE001 - NLP 拿不到不该挡住主产物
-        print(f"  WARN NLP 汇总失败（{type(exc).__name__}: {str(exc)[:80]}），nlp.json 置空",
-              flush=True)
-        nlp_payload = {"meta": {"source": repo.describe()}, "items": {}, "topics": {}}
+        item_rows = repo.nlp_item_sentiment()
+    except Exception as exc:  # noqa: BLE001 - 单张 NLP 表失败不挡住主产物
+        nlp_warnings.append(f"item_sentiment: {type(exc).__name__}")
+    for lang in ("chinese", "en"):
+        try:
+            rows = repo.nlp_topic_counts(lang)
+            topic_rows.extend(rows)
+            print(f"  {lang} 主题聚合 {len(rows):,} 组 / "
+                  f"{sum(int(r.get('n') or 0) for r in rows):,} 条", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            nlp_warnings.append(f"topic_counts[{lang}]: {type(exc).__name__}")
+            nlp_source[f"topic_{lang}_available"] = "false"
+        try:
+            daily = repo.nlp_topic_window_daily(lang, patch_windows)
+            daily_rows.extend(daily)
+            print(f"  {lang} 窗口日聚合 {len(daily):,} 行", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            nlp_warnings.append(f"topic_window_daily[{lang}]: {type(exc).__name__}")
+    if nlp_warnings:
+        print(f"  WARN NLP 部分数据不可用：{'; '.join(nlp_warnings)}", flush=True)
+    topic_windows = compile_topic_windows(daily_rows, patch_windows)
+    nlp_payload = build_nlp_payload(item_rows, topic_rows, nlp_source, topic_windows)
+    if nlp_warnings:
+        nlp_payload["meta"]["warnings"] = nlp_warnings
     (out / "nlp.json").write_text(json.dumps(nlp_payload, ensure_ascii=False), encoding="utf-8")
     nlp_items = sum(len(v) for v in nlp_payload["items"].values())
-    nlp_topics = sum(len(v) for v in nlp_payload["topics"].values())
+    nlp_topics = sum(len(aspects) for per_game in nlp_payload["topics"].values()
+                     for aspects in per_game.values())
+    nlp_meta = nlp_payload["meta"]
     print(f"  nlp.json: {len(nlp_payload['items'])} 个版本 / {nlp_items} 个条目情感，"
-          f"{len(nlp_payload['topics'])} 款游戏 / {nlp_topics} 个主题", flush=True)
+          f"{nlp_meta['games']} 款游戏 / {nlp_topics} 个主题（中英分表）", flush=True)
+    print(f"  条目窗口分布：{nlp_meta['item_rows_by_window']}", flush=True)
+    print(f"  主题行数：{nlp_meta['topic_rows_by_language']}", flush=True)
 
     by_phase = Counter(corpus["phase"].tolist())
     by_language = Counter(corpus["language_std"].tolist()).most_common(8)
@@ -161,8 +195,12 @@ def build(out: Path, source: str | None, delivery_dir: str | None, data_version:
         "nlp": {
             "patches": len(nlp_payload["items"]),
             "items": nlp_items,
-            "games": len(nlp_payload["topics"]),
+            "games": nlp_meta["games"],
             "topics": nlp_topics,
+            "topic_rows_by_language": nlp_meta["topic_rows_by_language"],
+            "item_rows_by_window": nlp_meta["item_rows_by_window"],
+            "topic_window_patches": nlp_meta["topic_window_patches"],
+            "warnings": nlp_meta.get("warnings", []),
         },
         "verified": {
             "count": len(verified),

@@ -76,10 +76,26 @@ python -c "from hive_service import get_hive_client; print(get_hive_client().que
 | `lexicon_global` | `gr_lexicon_global` | 58 | `lexicon_global.json` |
 | `window_coverage` | `gr_window_coverage` | 26 | 仅核对，不参与产物 |
 | `metrics_phase` / `metrics_daily` | `gr_metrics_phase` / `gr_metrics_daily` | 684 / 6,612 | 页面数据，第 4 部分用 |
-| `nlp_item_sentiment` | `gr_nlp_item_sentiment_detail` | 1,593 | `nlp.json` 的条目情感（`patch_id + item_id + aspect`） |
-| `nlp_topic_detail` | `gr_nlp_topic_detail_zh` | 535,623 | `nlp.json` 的主题分布（Hive 侧 `GROUP BY appid, aspect, sentiment`） |
+| `nlp_item_sentiment` | `gr_nlp_item_sentiment_detail` | 1,593 | `nlp.json` 的条目情感，按 `window_bucket` 分阶段（见下） |
+| `nlp_topic_detail` | `gr_nlp_topic_detail_zh` | 535,623 | `nlp.json` 中文主题分布（Hive 侧 `GROUP BY appid, aspect, sentiment`） |
+| `nlp_topic_detail_en` | `gr_nlp_topic_detail_en` | 1,120,567 | `nlp.json` 英文主题分布，与中文同构但词表独立，行数不同 |
 
 指标只保留 `language_group in (all, chinese, en)`，所以 228 行落成 78 行（26 版本 × 3 语种）。
+
+**NLP 两个易错口径（PR #17 审查修复）**：
+
+- `gr_nlp_item_sentiment_detail` 带 `window_bucket`，取值为
+  `pre_14d`（更新前 14 天）/ `release_day`（发布当天）/ `post_14d`（更新后 14 天）/
+  `out_of_window`（窗口外）。构建时逐桶落盘到 `nlp.json` 的 `items[patch][item].by_window`，
+  问答默认**排除窗口外**。星露谷 1.5 的真实分布是 1 / 0 / 4 / 759，
+  构建日志里的 `条目窗口分布` 可直接核对。
+- 主题明细（中 / 英）只有 `created_date`，没有 `patch_id` / `window_bucket`。
+  构建器按 26 个版本的 `window_start` / `window_end` 在 Hive 侧做
+  `GROUP BY appid, created_date, aspect, sentiment`（共享 Hive 拒绝 JOIN 版本），
+  再由 `src/nlp.py::compile_topic_windows()` 在 Python 侧按 `release_date` 归入
+  `pre_14d` / `release_day` / `post_14d`，落成 `nlp.json.topic_windows`。
+  中文 / 英文分别取数，`meta.topic_rows_by_language` 记录两套行数；
+  英文表不可用时如实标注，不拿中文表冒充。
 
 ## 4. 构建
 
@@ -112,6 +128,11 @@ python -m tools.build_from_hive --source hive --out data_hive
   metrics(3 组)           78  ok
   verified              469  ok
   corpus             62,007  ok
+  chinese 主题聚合 396 组 / 535,623 条
+  en 主题聚合 396 组 / 1,120,567 条
+  nlp.json: 16 个版本 / 30 项条目情感，12 款游戏 / 264 个主题（中英分表）
+  条目窗口分布：{'pre_14d': …, 'release_day': …, 'post_14d': …, 'out_of_window': …}
+  主题行数：{'chinese': 535623, 'en': 1120567}
 ```
 
 行数和文档口径不一致时构建器会**直接退出**并列出差异（防止把半份数据写进产物）；
@@ -137,9 +158,17 @@ curl http://127.0.0.1:8000/health
 # {"ok":true,"data_version":"v1","docs":62007,"encoder":"hash-512"}
 ```
 
+`start.bat` 与 CLI / API 读同一个 `GRA_DATA_DIR`；未设置时自动探测
+`data/meta.json`，没有则用 `data_hive/meta.json`，因此**只构建 Hive 索引也能直接启动**：
+
 ```powershell
 $env:GRA_DATA_DIR='data_hive'
-python -m unittest discover -s tests -v           # 49 条（原有 30 + 新增 19）
+start.bat                                       # 等价于 python -m src.cli --data data_hive serve
+```
+
+```powershell
+$env:GRA_DATA_DIR='data_hive'
+python -m unittest discover -s tests -v           # 77 条（30 smoke + 20 Hive + 8 NLP + 19 审查修复）
 python eval/run_acceptance.py                     # 48/48
 python eval/run_lexicon_eval.py                   # 39/39 Hit@1
 ```
