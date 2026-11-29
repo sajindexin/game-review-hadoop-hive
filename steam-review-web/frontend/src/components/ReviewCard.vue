@@ -37,7 +37,7 @@ const avatar = computed(() => avatarStyle(props.comment.review_id))
       </div>
       <div class="body">{{ comment.text }}</div>
       <div class="foot">
-        <span>游玩 {{ comment.playtime_hours }} 小时</span>
+        <span v-if="comment.playtime_hours != null">游玩 {{ Number(comment.playtime_hours).toFixed(1) }} 小时</span>
         <span class="helpful">👍 {{ fmtInt(comment.votes_up) }} 人觉得有用</span>
         <span v-if="comment.votes_funny">😄 {{ fmtInt(comment.votes_funny) }}</span>
         <span v-for="t in hitTitles" :key="t" class="tag">{{ t }}</span>

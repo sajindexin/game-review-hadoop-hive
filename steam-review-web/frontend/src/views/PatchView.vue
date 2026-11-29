@@ -6,7 +6,7 @@ import LineChart from '../components/LineChart.vue'
 import BarChart from '../components/BarChart.vue'
 import EvidenceCard from '../components/EvidenceCard.vue'
 import ReviewCard from '../components/ReviewCard.vue'
-import { loadIndex, loadPatch, loadVerified } from '../api'
+import { loadIndex, loadPatch, loadVerified, loadReviews } from '../api'
 import { artStyle, initialOf } from '../lib/art'
 import { fmtDate, fmtDelta, fmtInt, fmtPct, langName, statusText } from '../lib/format'
 
@@ -22,14 +22,21 @@ const notFound = ref(false)
 const lang = ref('all')
 const phaseFilter = ref('all')
 const verdictFilter = ref('all')
-const shown = ref(10)
+const reviewLanguage = ref('all')
+const reviewOffset = ref(0)
+const reviewResult = ref(null)
+const reviewLoading = ref(false)
+const reviewError = ref('')
+const reviewLanguages = ref(['all', 'chinese', 'en', 'zh-Hans', 'zh-Hant'])
+const reviewReload = ref(0)
+const REVIEW_PAGE_SIZE = 10
 const activeTab = ref('overview')
 const openItem = ref(null)
 
 const TABS = [
   { key: 'overview', label: '概览' },
   { key: 'items', label: '改动条目' },
-  { key: 'reviews', label: '评测样本' },
+  { key: 'reviews', label: '评测列表' },
   { key: 'ask', label: '问答入口' },
 ]
 
@@ -39,7 +46,10 @@ const comments = computed(() => patch.value?.comments || [])
 
 /* ------------------------------------------------------------ 数据加载 */
 
+let bootSequence = 0
+
 async function boot() {
+  const sequence = ++bootSequence
   const id = route.params.patchId
   loading.value = true
   notFound.value = false
@@ -48,10 +58,18 @@ async function boot() {
   openItem.value = null
   lang.value = 'all'
   activeTab.value = 'overview'
+  phaseFilter.value = 'all'
+  verdictFilter.value = 'all'
+  reviewLanguage.value = 'all'
+  reviewOffset.value = 0
+  reviewLanguages.value = ['all', 'chinese', 'en', 'zh-Hans', 'zh-Hant']
 
   try {
-    index.value = await loadIndex()
+    const result = await loadIndex()
+    if (sequence !== bootSequence) return
+    index.value = result
   } catch (e) {
+    if (sequence !== bootSequence) return
     index.value = null
   }
 
@@ -70,13 +88,18 @@ async function boot() {
   const verifiedTask = loadVerified(realId)
 
   try {
-    patch.value = await loadPatch(realId)
+    const result = await loadPatch(realId)
+    if (sequence !== bootSequence) return
+    patch.value = result
   } catch (e) {
+    if (sequence !== bootSequence) return
     notFound.value = true
     loading.value = false
     return
   }
-  verified.value = await verifiedTask
+  const quotes = await verifiedTask
+  if (sequence !== bootSequence) return
+  verified.value = quotes
   loading.value = false
 
   document.title = `${p.value.title_zh || p.value.patch_name} · ${p.value.game} · Steam 评测分析台`
@@ -178,26 +201,64 @@ const toggleItem = (id) => {
 
 const itemHitCount = computed(() => items.value.filter((i) => i.mentions > 0).length)
 
-/* ------------------------------------------------------------ 评测样本 */
+/* ------------------------------------------------------------ Hive 评测列表 */
 
-const filteredReviews = computed(() =>
-  comments.value.filter((c) => {
-    if (phaseFilter.value !== 'all' && c.phase !== phaseFilter.value) return false
-    if (verdictFilter.value === 'up' && !c.voted_up) return false
-    if (verdictFilter.value === 'down' && c.voted_up) return false
-    return true
-  })
-)
-
-const shownReviews = computed(() => filteredReviews.value.slice(0, shown.value))
-
-const reviewCount = computed(
-  () => `共 ${filteredReviews.value.length} 条样本，已显示 ${shownReviews.value.length} 条`
-)
-
-watch([phaseFilter, verdictFilter], () => {
-  shown.value = 10
+const shownReviews = computed(() => reviewResult.value?.reviews || [])
+const reviewCount = computed(() => {
+  if (!reviewResult.value || !shownReviews.value.length) return ''
+  const start = reviewResult.value.offset + 1
+  return `第 ${fmtInt(start)}–${fmtInt(start + shownReviews.value.length - 1)} 条`
 })
+
+const reviewLanguageOptions = computed(() =>
+  [...new Set([...reviewLanguages.value, reviewLanguage.value])]
+)
+
+function goToReviewPage(offset) {
+  reviewOffset.value = offset
+  nextTick(() => document.querySelector('.review-toolbar')?.scrollIntoView({ block: 'start' }))
+}
+
+watch([phaseFilter, verdictFilter, reviewLanguage], () => {
+  reviewOffset.value = 0
+}, { flush: 'sync' })
+
+// Hive 扫描耗时较长，同一页面一次只执行一个查询，跳过已失效的筛选请求。
+let reviewQueue = Promise.resolve()
+
+watch(
+  [() => p.value.patch_id, activeTab, phaseFilter, verdictFilter, reviewLanguage, reviewOffset, reviewReload],
+  ([patchId, tab, phase, verdict, language, offset], previous, onCleanup) => {
+    let stale = false
+    onCleanup(() => { stale = true })
+    reviewResult.value = null
+    reviewError.value = ''
+    reviewLoading.value = false
+    if (!patchId || tab !== 'reviews') return
+    reviewLoading.value = true
+    const appid = p.value.appid
+    reviewQueue = reviewQueue.then(async () => {
+      if (stale) return
+      try {
+        const result = await loadReviews(patchId, {
+          appid,
+          phase,
+          verdict,
+          language_group: language,
+          offset,
+          limit: REVIEW_PAGE_SIZE,
+        })
+        if (stale) return
+        reviewResult.value = result
+        reviewLanguages.value = ['all', ...result.available_language_groups.filter((code) => code !== 'all')]
+      } catch (e) {
+        if (!stale) reviewError.value = e.message
+      } finally {
+        if (!stale) reviewLoading.value = false
+      }
+    })
+  }
+)
 
 /* ------------------------------------------------------------ 问答入口 */
 
@@ -477,10 +538,10 @@ function setTab(key) {
         </div>
       </section>
 
-      <!-- 评测样本 -->
+      <!-- 评测列表 -->
       <section v-show="activeTab === 'reviews'" class="tab-panel active">
         <div class="review-toolbar">
-          <span
+          <button
             v-for="opt in [
               ['all', '全部阶段'],
               ['before', '更新前'],
@@ -490,14 +551,15 @@ function setTab(key) {
             :key="'p' + opt[0]"
             class="chip"
             :class="{ on: phaseFilter === opt[0] }"
+            :aria-pressed="phaseFilter === opt[0]"
             data-filter="phase"
             :data-value="opt[0]"
             @click="phaseFilter = opt[0]"
           >
             {{ opt[1] }}
-          </span>
+          </button>
           <span style="width: 10px"></span>
-          <span
+          <button
             v-for="opt in [
               ['all', '全部评价'],
               ['up', '推荐'],
@@ -506,36 +568,57 @@ function setTab(key) {
             :key="'v' + opt[0]"
             class="chip"
             :class="{ on: verdictFilter === opt[0] }"
+            :aria-pressed="verdictFilter === opt[0]"
             data-filter="verdict"
             :data-value="opt[0]"
             @click="verdictFilter = opt[0]"
           >
             {{ opt[1] }}
-          </span>
+          </button>
+          <label class="small muted">
+            语种
+            <select v-model="reviewLanguage" class="chip review-language" aria-label="评测语种">
+              <option v-for="code in reviewLanguageOptions" :key="code" :value="code">
+                {{ langName(code) }}
+              </option>
+            </select>
+          </label>
           <span class="spacer" style="margin-left: auto"></span>
           <span class="muted small">{{ reviewCount }}</span>
         </div>
 
-        <div v-if="!shownReviews.length" class="empty">当前筛选条件下没有评论，换个条件试试</div>
+        <div v-if="reviewLoading" class="empty" role="status">正在从 Hive 查询评测…</div>
+        <div v-else-if="reviewError" class="empty" role="alert">
+          {{ reviewError }}
+          <button class="btn btn-ghost btn-sm" @click="reviewReload += 1">重试</button>
+        </div>
+        <div v-else-if="!shownReviews.length" class="empty">当前筛选条件下没有评测</div>
         <ReviewCard
           v-for="c in shownReviews"
           :key="c.review_id"
           :comment="c"
           :appid="p.appid"
-          :items="items"
         />
 
-        <div class="flex" style="justify-content: center; margin-top: 12px">
+        <div v-if="!reviewLoading && reviewResult" class="flex" style="justify-content: center; margin-top: 12px">
           <button
-            v-if="shownReviews.length < filteredReviews.length"
+            :disabled="reviewOffset === 0"
             class="btn btn-ghost btn-sm"
-            @click="shown += 10"
+            @click="goToReviewPage(reviewOffset - REVIEW_PAGE_SIZE)"
           >
-            显示更多评论
+            上一页
+          </button>
+          <span class="small muted">第 {{ reviewOffset / REVIEW_PAGE_SIZE + 1 }} 页</span>
+          <button
+            :disabled="!reviewResult.has_more"
+            class="btn btn-ghost btn-sm"
+            @click="goToReviewPage(reviewOffset + REVIEW_PAGE_SIZE)"
+          >
+            下一页
           </button>
         </div>
         <div class="small muted mt8" style="text-align: center">
-          评论为窗口内真实 Steam 评测抽样，保留原文；用户 ID 做脱敏处理。
+          数据源：Hive game_reviews.reviews_v1 · UTC 发表时间 · 按发表时间从新到旧
         </div>
       </section>
 
