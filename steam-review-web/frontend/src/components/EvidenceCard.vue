@@ -11,6 +11,16 @@ const PHASE = { before: '更新前', release: '发布当天', after: '更新后'
 
 const phaseText = computed(() => PHASE[props.evidence.phase] || '')
 
+const editNote = computed(() => {
+  const quote = props.evidence
+  if (quote.edited_after_window) return '窗口结束后编辑'
+  if (quote.before_review_edited_after_release) return '版本发布后编辑'
+  if (quote.phase === 'release' && Math.floor(quote.updated_ts / 86400) > Math.floor(quote.created_ts / 86400)) {
+    return '发布日后编辑'
+  }
+  return ''
+})
+
 const srcUrl = computed(() => props.evidence.url || reviewUrl(props.evidence, props.appid))
 
 const anchorId = computed(() => `quote-${props.evidence.item_id}-${props.evidence.review_id}`)
@@ -25,7 +35,8 @@ const anchorId = computed(() => `quote-${props.evidence.item_id}-${props.evidenc
       </span>
       <span class="tag gray">{{ langName(evidence.language_std) }}</span>
       <span class="tag gray">{{ phaseText }}</span>
-      <span class="muted">{{ fmtTime(evidence.created_at) }}</span>
+      <span v-if="editNote" class="tag gray">{{ editNote }}</span>
+      <span class="muted">{{ fmtTime(evidence.created_at) }} UTC</span>
       <span class="muted">评测 #{{ evidence.review_id }}</span>
       <span class="right">
         <a v-if="srcUrl" class="src-link" :href="srcUrl" target="_blank" rel="noopener">
