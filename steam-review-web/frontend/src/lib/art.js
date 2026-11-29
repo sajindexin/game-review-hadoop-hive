@@ -20,7 +20,7 @@ const palette = (seed) => {
   return PALETTES[h % PALETTES.length];
 };
 
-/* 程序化「封面」：无外链图片，纯 CSS 渐变 + 纹理，保证离线好看 */
+/* 游戏图片缺失时使用的渐变背景 */
 export const artStyle = (seed, angle) => {
   const [a, b, c] = palette(seed);
   const deg = angle || 135;

@@ -6,8 +6,8 @@ import LineChart from '../components/LineChart.vue'
 import BarChart from '../components/BarChart.vue'
 import EvidenceCard from '../components/EvidenceCard.vue'
 import ReviewCard from '../components/ReviewCard.vue'
+import GameArtwork from '../components/GameArtwork.vue'
 import { loadReviews, loadVersionPage } from '../api'
-import { artStyle, initialOf } from '../lib/art'
 import { fmtDate, fmtDelta, fmtInt, fmtPct, langName, statusText } from '../lib/format'
 
 const route = useRoute()
@@ -321,14 +321,7 @@ function setTab(key) {
       <!-- 游戏页头 -->
       <section class="game-header">
         <div class="cover">
-          <div class="cover-art" :style="{ background: artStyle(p.appid, 120) }"></div>
-          <div class="cover-initial">{{ initialOf(p.game) }}</div>
-          <div class="cover-word">
-            <div class="kicker">{{ p.game }}</div>
-            <div class="title">{{ p.title_zh || p.patch_name }}</div>
-            <div class="sub">{{ p.patch_name }} · {{ fmtDate(p.release_date) }}</div>
-          </div>
-          <div class="thumb-strip"><span></span><span></span><span></span><span></span></div>
+          <GameArtwork class="cover-art" :appid="p.appid" :name="p.game" :patch-id="p.patch_id" variant="capsule_616x353" eager />
         </div>
 
         <div class="game-info">

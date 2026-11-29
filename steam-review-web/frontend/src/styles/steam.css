@@ -192,6 +192,34 @@ img { border: 0; }
 .breadcrumbs a { color: var(--blue); }
 .breadcrumbs .sep { margin: 0 6px; color: #4d6b81; }
 
+.game-artwork {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  background-color: #0f1620;
+}
+
+.game-artwork img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.game-artwork.is-patch-art img {
+  object-fit: contain;
+}
+
+.game-artwork-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
 /* ------------------------------------------------------------- 游戏页头区 */
 
 .game-header {
@@ -218,88 +246,6 @@ img { border: 0; }
 .cover .cover-art {
   position: absolute;
   inset: 0;
-}
-
-.cover .cover-art::before {
-  /* 斜向纹理，冒充画面层次 */
-  content: "";
-  position: absolute;
-  inset: -20%;
-  background-image: repeating-linear-gradient(
-    115deg,
-    rgba(255, 255, 255, 0.05) 0 2px,
-    rgba(255, 255, 255, 0) 2px 26px
-  );
-  mix-blend-mode: overlay;
-}
-
-.cover .cover-art::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(75% 65% at 78% 18%, rgba(255, 255, 255, 0.22), transparent 60%),
-    linear-gradient(180deg, rgba(0, 0, 0, 0) 35%, rgba(0, 0, 0, 0.72) 100%);
-}
-
-.cover .cover-word {
-  position: absolute;
-  left: 26px;
-  bottom: 22px;
-  right: 26px;
-  z-index: 2;
-  color: #fff;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
-}
-
-.cover .cover-word .kicker {
-  font-size: 11px;
-  letter-spacing: 2.4px;
-  text-transform: uppercase;
-  opacity: 0.8;
-  margin-bottom: 6px;
-}
-
-.cover .cover-word .title {
-  font-size: 40px;
-  font-weight: 700;
-  line-height: 1.05;
-  letter-spacing: -0.5px;
-}
-
-.cover .cover-word .sub {
-  margin-top: 8px;
-  font-size: 14px;
-  opacity: 0.86;
-}
-
-.cover .cover-initial {
-  position: absolute;
-  right: 18px;
-  top: 6px;
-  font-size: 128px;
-  font-weight: 800;
-  line-height: 1;
-  color: rgba(255, 255, 255, 0.12);
-  letter-spacing: -6px;
-  z-index: 1;
-}
-
-.cover .thumb-strip {
-  position: absolute;
-  right: 10px;
-  bottom: 10px;
-  display: flex;
-  gap: 6px;
-  z-index: 3;
-}
-
-.cover .thumb-strip span {
-  width: 62px;
-  height: 35px;
-  border-radius: 2px;
-  background: rgba(10, 16, 22, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.18);
 }
 
 /* 右侧信息面板 */
@@ -847,36 +793,21 @@ img { border: 0; }
 
 .capsule {
   position: relative;
-  display: block;
-  aspect-ratio: 460 / 215;
+  display: flex;
+  flex-direction: column;
   border-radius: 2px;
   overflow: hidden;
   background: #0f1620;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
-.capsule .art { position: absolute; inset: 0; }
-
-.capsule .art::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.05) 30%, rgba(0, 0, 0, 0.78) 100%);
-}
-
-.capsule .art::before {
-  content: "";
-  position: absolute;
-  inset: -30%;
-  background-image: repeating-linear-gradient(120deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 22px);
-}
+.capsule .art { width: 100%; aspect-ratio: 460 / 215; }
 
 .capsule .txt {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 10px;
-  z-index: 2;
+  display: block;
+  flex: 1;
+  padding: 10px 12px;
+  background: #162330;
 }
 
 .capsule .txt .n { display: block; color: #fff; font-size: 15px; font-weight: 600; line-height: 1.3; }
@@ -897,16 +828,20 @@ img { border: 0; }
 .capsule:hover { box-shadow: 0 2px 14px rgba(102, 192, 244, 0.35); }
 .capsule:hover .txt .n { color: #fff; }
 
-.capsule .initial {
-  position: absolute;
-  right: 6px;
-  top: -10px;
-  font-size: 92px;
-  font-weight: 800;
-  color: rgba(255, 255, 255, 0.1);
-  letter-spacing: -4px;
-  z-index: 1;
+.game-name-with-art {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
+
+.game-thumb {
+  width: 64px;
+  aspect-ratio: 460 / 215;
+  flex: 0 0 auto;
+  border-radius: 2px;
+}
+
+.game-thumb .game-artwork-fallback { font-size: 14px; }
 
 
 /* --------------------------------------------------------------- 筛选工具条 */
@@ -1077,8 +1012,8 @@ img { border: 0; }
 
 .mini-card:hover { background: rgba(103, 193, 245, 0.12); color: #fff; }
 .mini-card .thumb {
-  width: 76px;
-  height: 43px;
+  width: 96px;
+  aspect-ratio: 460 / 215;
   border-radius: 2px;
   flex: 0 0 auto;
   position: relative;
@@ -1226,6 +1161,13 @@ img { border: 0; }
   letter-spacing: 0.8px;
   color: #fff;
   font-weight: 500;
+}
+
+.context-game-art {
+  width: 100%;
+  aspect-ratio: 460 / 215;
+  margin-bottom: 10px;
+  border-radius: 2px;
 }
 
 .side-card .q {
@@ -1435,6 +1377,15 @@ img { border: 0; }
   border-top: 1px dashed rgba(102, 192, 244, 0.13);
   font-size: 11.5px;
   color: #8fa3b3;
+}
+
+.scope-game-art {
+  display: inline-block;
+  width: 110px;
+  aspect-ratio: 460 / 215;
+  margin-right: 10px;
+  border-radius: 2px;
+  vertical-align: middle;
 }
 
 .scope-label {
