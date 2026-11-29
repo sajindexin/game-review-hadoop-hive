@@ -72,7 +72,7 @@ Vue 3 + Vue Router + Vite，单文件组件写法，源码在 `frontend/src`，�
 | 路径 | 页面 |
 | --- | --- |
 | `/` | 商店总览：焦点更新、游戏胶囊墙、26 个版本表 |
-| `/patch/:patchId` | 版本详情：概览 / 改动条目 / 评测样本 / 问答入口 |
+| `/patch/:patchId` | 版本详情：概览 / 改动条目 / 评测列表 / 问答入口 |
 | `/nlp` | NLP 洞察：11 类主题情感 + 官方改动统计 |
 | `/ask` | Agent 问答 |
 
@@ -145,6 +145,17 @@ uv run --locked python steam-review-web/server.py --port 8021
 | `GET /api/versions/{patch_id}/changes` | `appid`、`item_id` | `patch_items` 的中英文名称、别名、说明和公告链接 |
 | `GET /api/versions/{patch_id}/stats` | `appid`、`language_group` | `patch_daily`、`patch_phase`、`patch_comparison` 的逐日、阶段和前后统计 |
 | `GET /api/versions/{patch_id}/evidence` | `appid`、`item_id`、`phase`、`language_group`、`offset`、`limit` | `verified_quotes` 的原句、复核标记、公告、Steam 原页和分页 |
+| `GET /api/versions/{patch_id}/reviews` | `appid`、`phase`、`verdict`、`language_group`、`offset`、`limit` | `game_reviews.reviews_v1` 的窗口评测正文、时间、语种、推荐状态、有用票数、Steam 原页和分页 |
+
+评测列表在版本详情页的「评测列表」标签按需加载 Hive 数据。查询窗口采用版本目录的 UTC 日期（首尾均包含），按发表时间降序、评测 ID 降序排列。
+
+- `phase`：`all`（默认）、`before`（更新前）、`release`（更新当日）、`after`（更新后）。
+- `verdict`：`all`（默认）、`up`（推荐）、`down`（不推荐）。
+- `language_group`：`all`（默认）、`chinese`（简体和繁体中文合计），或标准语种代码（如 `zh-Hans`、`zh-Hant`、`en`）。
+- `offset`：跳过的评测条数，默认 0。`limit`：每页条数，1–500，默认 100，网页每页 10 条。
+- 响应的 `reviews` 为当前页，`has_more` 表示有下一页，`available_language_groups` 来自游戏语种目录。
+
+例如 `GET /api/versions/sdv_20201221_15/reviews?phase=after&verdict=down&language_group=chinese&limit=10&offset=0`。
 
 **主题分析与情感统计（第四部分，`nlp_topic` 库，实时查 Hive，`source: "hive"`，60 秒缓存）**
 
@@ -181,7 +192,7 @@ GET /api/versions/sdv_20201221_15/evidence?item_id=S15_01&phase=after
 | 按口碑筛选 | `/index.html?q=星露谷` | 关键词过滤游戏与版本表 |
 | 版本详情 | `/patch.html?id=sdv_20201221_15` | 统计卡、推荐率趋势、每日评论量、三阶段、分语种 |
 | 改动与引文 | `/patch.html?id=sdv_20201221_15&item=S15_01` | 展开指定改动条目的引文面板 |
-| 评测样本 | `/patch.html?id=sdv_20201221_15#reviews` | 按阶段 / 极性筛选，每条带 Steam 原文链接 |
+| 评测列表 | `/patch/sdv_20201221_15?tab=reviews` | 按阶段 / 推荐状态 / 语种筛选，后端分页，每条带 Steam 原文链接 |
 | NLP 洞察（全局） | `/nlp.html` | 11 类主题情感分布 + 75 项官方改动统计 |
 | NLP 洞察（按版本） | `/nlp.html?patch=sdv_20201221_15&lang=zh&phase=after` | 单版本 + 语种 + 更新阶段的切片 |
 | Agent 问答 | `/ask.html?patch=sdv_20201221_15` | 选版本、提问、看引文、点原文 |

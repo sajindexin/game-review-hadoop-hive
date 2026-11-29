@@ -48,4 +48,3 @@ export const reviewUrl = (review, appid) => {
 };
 
 export const deltaClass = (delta) => delta == null ? "" : delta > 0 ? "pos" : delta < 0 ? "neg" : "";
-
