@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import SubNav from '../components/SubNav.vue'
 import { loadIndex } from '../api'
 import { artStyle, initialOf } from '../lib/art'
-import { deltaClass, fmtDate, fmtDelta, fmtInt, fmtPct, statusText } from '../lib/format'
+import { deltaClass, fmtDate, fmtDelta, fmtInt, fmtPct, fmtTime, statusText } from '../lib/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -101,7 +101,7 @@ const filterActive = computed(() => gFilter.value !== 'all' || !!keyword.value)
 
 const filterHint = computed(() => {
   if (!data.value) return ''
-  if (!filterActive.value) return '共 12 款游戏，点击胶囊进入版本详情'
+  if (!filterActive.value) return `共 ${data.value.games.length} 款游戏，点击胶囊进入版本详情`
   const n = visibleGames.value.reduce((s, g) => s + g.patches.length, 0)
   return `筛选后 ${visibleGames.value.length} 款 · ${n} 个版本`
 })
@@ -150,6 +150,29 @@ const navItems = computed(() => [
   { label: '版本更新', to: { path: '/', hash: '#patches' } },
   { label: 'Agent 问答', to: '/ask' },
 ])
+
+/* 数据来源标识：Hive 直连时显示用到的表，回退静态包时明确标红并给原因，
+   避免截图上的数字被误当成 Hive 口径。 */
+const isFallback = computed(() => !!(data.value?.source && data.value.source.fallback))
+
+/* 空状态区分原因：关键词搜不到 vs 筛选条件命中不到
+   （例如「口碑回升」在本批数据里可能一款都没有） */
+const emptyGamesText = computed(() => {
+  if (keyword.value) return `没有匹配「${keyword.value}」的游戏，换个关键词试试`
+  const label = { down: '口碑下滑', up: '口碑回升', flat: '基本持平' }[gFilter.value] || '当前'
+  return `当前没有符合「${label}」条件的游戏，换成「全部」看看`
+})
+
+const emptyTableText = computed(() =>
+  keyword.value ? `没有匹配「${keyword.value}」的版本` : '当前筛选下没有版本'
+)
+
+const sourceLabel = computed(() => {
+  const engine = data.value?.source?.engine
+  if (engine === 'hive') return 'Hive'
+  if (engine === 'static') return isFallback.value ? '静态包（Hive 不可用）' : '静态包'
+  return '未知来源'
+})
 </script>
 
 <template>
@@ -159,6 +182,20 @@ const navItems = computed(() => [
     <div v-if="error" class="empty" style="margin-top: 40px">数据加载失败：{{ error }}</div>
 
     <template v-else-if="data">
+      <!-- 数据来源：Hive 直连 / 回退静态包，让截图上的数字可追溯 -->
+      <div class="data-banner" :class="{ 'hive-fallback': isFallback }">
+        <span class="src-tag">{{ sourceLabel }}</span>
+        <span v-if="isFallback">
+          回退原因：{{ data.source.fallback_reason || 'Hive 不可用' }}
+        </span>
+        <span v-else-if="data.source.tables" class="tables">
+          {{ data.source.tables.join(' · ') }}
+        </span>
+        <span class="spacer"></span>
+        <span>{{ data.source.games }} 款游戏 / {{ data.source.patches }} 个版本</span>
+        <span v-if="data.generated_at">· 数据时间 {{ fmtTime(data.generated_at) }}</span>
+      </div>
+
       <!-- 头图区 -->
       <section class="hero">
         <router-link v-if="latest" class="hero-main" :to="patchLink(latest.patch_id)">
@@ -197,7 +234,7 @@ const navItems = computed(() => [
       <div class="filter-bar">
         <div class="filter-row">
           <span class="filter-label">口碑筛选</span>
-          <button class="chip" :class="{ on: gFilter === 'all' }" @click="gFilter = 'all'">全部 12 款</button>
+          <button class="chip" :class="{ on: gFilter === 'all' }" @click="gFilter = 'all'">全部 {{ data.games.length }} 款</button>
           <button class="chip" :class="{ on: gFilter === 'down' }" @click="gFilter = 'down'">口碑下滑</button>
           <button class="chip" :class="{ on: gFilter === 'up' }" @click="gFilter = 'up'">口碑回升</button>
           <button class="chip" :class="{ on: gFilter === 'flat' }" @click="gFilter = 'flat'">基本持平</button>
@@ -223,7 +260,7 @@ const navItems = computed(() => [
 
       <div class="capsule-grid">
         <div v-if="!visibleGames.length" class="empty" style="grid-column: 1 / -1">
-          没有匹配「{{ keyword }}」的游戏，换个关键词试试
+          {{ emptyGamesText }}
         </div>
         <router-link
           v-for="g in visibleGames"
@@ -278,7 +315,7 @@ const navItems = computed(() => [
           </thead>
           <tbody>
             <tr v-if="!tableRows.length">
-              <td colspan="8"><div class="empty">没有匹配「{{ keyword }}」的版本</div></td>
+              <td colspan="8"><div class="empty">{{ emptyTableText }}</div></td>
             </tr>
             <tr
               v-for="(p, i) in tableRows"
