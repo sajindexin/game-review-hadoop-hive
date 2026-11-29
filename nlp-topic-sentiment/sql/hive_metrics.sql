@@ -31,10 +31,15 @@ CREATE DATABASE IF NOT EXISTS nlp_topic;
 USE nlp_topic;
 
 -- 原始层：支持引号与字段内逗号，跳过表头
+-- v3（2026-11-29）：主题表新增 patch_id / window_bucket 两列——
+--   build_topic_results.py 生成时按官方版本目录（patches.json）把评论日期
+--   对齐到 26 个版本的 ±14 天窗口（语义与 item_sentiment_detail 一致，
+--   窗口外 patch_id 为空串）；英文 _en 表需同步补这两列后再重导。
 DROP TABLE IF EXISTS topic_sentiment_detail_raw;
 CREATE EXTERNAL TABLE topic_sentiment_detail_raw (
   review_id STRING, appid STRING, game_name STRING, created_date STRING,
-  game_version STRING, aspect STRING, name_zh STRING, sentiment STRING,
+  game_version STRING, patch_id STRING, window_bucket STRING,
+  aspect STRING, name_zh STRING, sentiment STRING,
   confidence STRING, sentiment_word STRING, evidence STRING
 ) ROW FORMAT SERDE 'org.apache.hadoop.hive.serde2.OpenCSVSerde'
   WITH SERDEPROPERTIES (
@@ -47,7 +52,8 @@ CREATE EXTERNAL TABLE topic_sentiment_detail_raw (
 DROP TABLE IF EXISTS topic_sentiment_review_raw;
 CREATE EXTERNAL TABLE topic_sentiment_review_raw (
   review_id STRING, appid STRING, game_name STRING, created_date STRING,
-  game_version STRING, voted_up STRING, n_aspects STRING, pos_aspects STRING,
+  game_version STRING, patch_id STRING, window_bucket STRING,
+  voted_up STRING, n_aspects STRING, pos_aspects STRING,
   neg_aspects STRING, primary_sentiment STRING, aspects_json STRING
 ) ROW FORMAT SERDE 'org.apache.hadoop.hive.serde2.OpenCSVSerde'
   WITH SERDEPROPERTIES (
@@ -86,6 +92,7 @@ CREATE EXTERNAL TABLE item_dict_raw (
 DROP TABLE IF EXISTS topic_sentiment_detail;
 CREATE TABLE topic_sentiment_detail STORED AS ORC AS
 SELECT review_id, appid, game_name, created_date, game_version,
+       patch_id, window_bucket,
        aspect, name_zh, sentiment,
        CAST(confidence AS DOUBLE) AS confidence,
        sentiment_word, evidence
@@ -94,6 +101,7 @@ FROM topic_sentiment_detail_raw;
 DROP TABLE IF EXISTS topic_sentiment_review;
 CREATE TABLE topic_sentiment_review STORED AS ORC AS
 SELECT review_id, appid, game_name, created_date, game_version,
+       patch_id, window_bucket,
        CASE WHEN lower(trim(voted_up)) IN ('true','1','yes') THEN true
             WHEN lower(trim(voted_up)) IN ('false','0','no') THEN false
             ELSE NULL END AS voted_up,

@@ -30,6 +30,33 @@ from lexicon import ASPECTS
 COLS = ["appid", "game_name", "review_id", "language_std", "review_text",
         "created_date", "game_version", "voted_up"]
 
+# 版本窗口对齐：官方版本目录（data/taxonomy/patches.json，26 个版本）。
+# 语义与 build_item_results.py 保持一致：评论日期落在某版本
+# [window_start, window_end] 窗口内才归属该 patch_id；窗口外
+# patch_id 置空、bucket 记 out_of_window，不按评论日期猜版本。
+PATCHES: dict[str, list[dict]] = {}
+_tax = os.path.normpath(os.path.join(HERE, "..", "data", "taxonomy", "patches.json"))
+if os.path.exists(_tax):
+    with open(_tax, encoding="utf-8") as f:
+        for p in json.load(f):
+            PATCHES.setdefault(str(p["appid"]), []).append(p)
+
+
+def window_match(date_str, appid):
+    """返回 (patch_id, window_bucket)；窗口外返回 ("", "out_of_window")。"""
+    d = str(date_str or "")[:10]
+    for p in PATCHES.get(str(appid), []):
+        ws, we, rd = p.get("window_start", ""), p.get("window_end", ""), p.get("release_date", "")
+        if not (ws and we and rd):
+            continue
+        if ws <= d < rd:
+            return p["patch_id"], "pre_14d"
+        if d == rd:
+            return p["patch_id"], "release_day"
+        if rd < d <= we:
+            return p["patch_id"], "post_14d"
+    return "", "out_of_window"
+
 
 def parse_args():
     ap = argparse.ArgumentParser()
@@ -91,12 +118,15 @@ def main():
                 continue
             res = label_review(text, lang=lang)
             n_tagged += 1
+            patch_id, bucket = window_match(t["created_date"][j], t["appid"][j])
             review_rows.append({
                 "review_id": t["review_id"][j],
                 "appid": t["appid"][j],
                 "game_name": t["game_name"][j],
                 "created_date": t["created_date"][j],
                 "game_version": t["game_version"][j] or "",
+                "patch_id": patch_id,
+                "window_bucket": bucket,
                 "voted_up": t["voted_up"][j],
                 "n_aspects": res["n_aspects"],
                 "pos_aspects": res["pos_aspects"],
@@ -111,6 +141,8 @@ def main():
                     "game_name": t["game_name"][j],
                     "created_date": t["created_date"][j],
                     "game_version": t["game_version"][j] or "",
+                    "patch_id": patch_id,
+                    "window_bucket": bucket,
                     "aspect": a["aspect"],
                     "name_zh": a["name_zh"],
                     "sentiment": a["sentiment"],
