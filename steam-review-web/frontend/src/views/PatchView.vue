@@ -1,12 +1,12 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SubNav from '../components/SubNav.vue'
 import LineChart from '../components/LineChart.vue'
 import BarChart from '../components/BarChart.vue'
 import EvidenceCard from '../components/EvidenceCard.vue'
 import ReviewCard from '../components/ReviewCard.vue'
-import { loadIndex, loadPatch, loadVerified, loadReviews } from '../api'
+import { loadReviews, loadVersionPage } from '../api'
 import { artStyle, initialOf } from '../lib/art'
 import { fmtDate, fmtDelta, fmtInt, fmtPct, langName, statusText } from '../lib/format'
 
@@ -14,10 +14,10 @@ const route = useRoute()
 const router = useRouter()
 
 const patch = ref(null)
-const index = ref(null)
-const verified = ref([])
 const loading = ref(true)
 const notFound = ref(false)
+const loadError = ref(false)
+let versionRequest = 0
 
 const lang = ref('all')
 const phaseFilter = ref('all')
@@ -40,117 +40,94 @@ const TABS = [
   { key: 'ask', label: '问答入口' },
 ]
 
-const p = computed(() => patch.value?.patch || {})
-const items = computed(() => p.value.items || [])
-const comments = computed(() => patch.value?.comments || [])
+const p = computed(() => patch.value?.version || {})
+const items = computed(() => (patch.value?.changes || []).map((item) => ({
+  ...item,
+  aliases: [...new Set([...item.aliases_zh, ...item.aliases_en])],
+})))
+const announcementUrl = computed(() =>
+  [p.value.source_url, p.value.steam_announcement_url, p.value.changelog_url].find(isHttpUrl)
+)
 
 /* ------------------------------------------------------------ 数据加载 */
 
-let bootSequence = 0
+function isHttpUrl(value) {
+  return typeof value === 'string' && /^https?:\/\/[^\s]+$/i.test(value)
+}
 
 async function boot() {
-  const sequence = ++bootSequence
-  const id = route.params.patchId
+  const request = ++versionRequest
   loading.value = true
   notFound.value = false
+  loadError.value = false
   patch.value = null
-  verified.value = []
   openItem.value = null
   lang.value = 'all'
-  activeTab.value = 'overview'
   phaseFilter.value = 'all'
   verdictFilter.value = 'all'
   reviewLanguage.value = 'all'
   reviewOffset.value = 0
   reviewLanguages.value = ['all', 'chinese', 'en', 'zh-Hans', 'zh-Hant']
+  activeTab.value = 'overview'
 
   try {
-    const result = await loadIndex()
-    if (sequence !== bootSequence) return
-    index.value = result
-  } catch (e) {
-    if (sequence !== bootSequence) return
-    index.value = null
-  }
-
-  let realId = id
-  if (!realId || realId === 'latest') {
-    const g0 = index.value?.games?.[0]
-    realId = g0 ? g0.patches[g0.patches.length - 1].patch_id : ''
-  }
-  if (!realId) {
-    notFound.value = true
-    loading.value = false
-    return
-  }
-
-  // 引文与版本数据并行取，少一次串行等待
-  const verifiedTask = loadVerified(realId)
-
-  try {
-    const result = await loadPatch(realId)
-    if (sequence !== bootSequence) return
+    const result = await loadVersionPage(route.params.patchId || 'latest')
+    if (request !== versionRequest) return
     patch.value = result
-  } catch (e) {
-    if (sequence !== bootSequence) return
-    notFound.value = true
-    loading.value = false
-    return
+    document.title = `${p.value.title_zh || p.value.patch_name} · ${p.value.game} · Steam 评测分析台`
+  } catch (error) {
+    if (request !== versionRequest) return
+    notFound.value = error.status === 404
+    loadError.value = !notFound.value
+  } finally {
+    if (request === versionRequest) loading.value = false
   }
-  const quotes = await verifiedTask
-  if (sequence !== bootSequence) return
-  verified.value = quotes
-  loading.value = false
+  if (request === versionRequest && patch.value) await selectFromQuery()
+}
 
-  document.title = `${p.value.title_zh || p.value.patch_name} · ${p.value.game} · Steam 评测分析台`
-
-  // 深链：?tab= / ?item= / ?review=
+async function selectFromQuery() {
+  if (!patch.value) return
   const tab = route.query.tab
-  if (tab && TABS.some((t) => t.key === tab)) activeTab.value = tab
-
-  const wantItem = route.query.item
-  if (wantItem) {
-    openItem.value = wantItem
+  const item = route.query.item
+  const review = route.query.review
+  if (item) {
+    openItem.value = item
     activeTab.value = 'items'
-    const wantReview = route.query.review
     await nextTick()
-    if (wantReview) {
-      document
-        .getElementById(`quote-${wantItem}-${wantReview}`)
-        ?.scrollIntoView({ block: 'center' })
-    }
+    if (review) document.getElementById(`quote-${item}-${review}`)?.scrollIntoView({ block: 'center' })
+  } else {
+    activeTab.value = TABS.some((entry) => entry.key === tab) ? tab : 'overview'
   }
 }
 
-onMounted(boot)
-watch(() => route.params.patchId, boot)
+watch(() => route.params.patchId, boot, { immediate: true })
+watch(() => [route.query.tab, route.query.item, route.query.review], selectFromQuery)
 
 /* ------------------------------------------------------------ 概览 */
 
-const statsNow = computed(() => (patch.value?.stats || {})[lang.value] || {})
-const statsAll = computed(() => (patch.value?.stats || {}).all || {})
-
-const deltaNow = computed(() => {
-  const b = statsNow.value.before
-  const a = statsNow.value.after
-  return b?.rate != null && a?.rate != null ? a.rate - b.rate : null
-})
+const percent = (rate) => rate == null ? null : rate * 100
+const countReviews = (phases) =>
+  Object.values(phases || {}).reduce((sum, phase) => sum + phase.reviews, 0)
+const statsNow = computed(() => patch.value?.statistics[lang.value])
+const statsAll = computed(() => patch.value?.statistics.all)
+const deltaNow = computed(() => statsNow.value?.change_percentage_points ?? null)
+const deltaAll = computed(() => statsAll.value?.change_percentage_points ?? null)
 
 const statCards = computed(() => {
-  const s = statsNow.value
-  const b = s.before || {}
-  const r = s.release || {}
-  const a = s.after || {}
+  const phases = statsNow.value?.phases || {}
+  const b = phases.before || {}
+  const r = phases.release || {}
+  const a = phases.after || {}
   const d = deltaNow.value
   return [
-    { label: '更新前推荐率', value: fmtPct(b.rate, 1), foot: `${fmtInt(b.reviews)} 条 · 前 14 天` },
-    { label: '更新日推荐率', value: fmtPct(r.rate, 1), foot: `${fmtInt(r.reviews)} 条 · 当日` },
-    { label: '更新后推荐率', value: fmtPct(a.rate, 1), foot: `${fmtInt(a.reviews)} 条 · 后 14 天` },
+    { label: '更新前推荐率', value: fmtPct(percent(b.rate), 1), foot: `${fmtInt(b.reviews)} 条 · 前 14 天` },
+    { label: '更新日推荐率', value: fmtPct(percent(r.rate), 1), foot: `${fmtInt(r.reviews)} 条 · 当日` },
+    { label: '更新后推荐率', value: fmtPct(percent(a.rate), 1), foot: `${fmtInt(a.reviews)} 条 · 后 14 天` },
     {
       label: '净变化',
       value: fmtDelta(d),
-      unit: 'pp',
-      foot: `Hive 口径 ${fmtInt(patch.value?.window_reviews_total)} 条 · 样本池 ${fmtInt(patch.value?.pool_reviews)} 条`,
+      unit: d == null ? '' : 'pp',
+      foot: `Hive · 窗口内 ${fmtInt(countReviews(phases))} 条`,
       cls: d == null ? '' : d >= 0 ? 'pos' : 'neg',
     },
   ]
@@ -162,13 +139,12 @@ const LANGS = [
   ['en', '英语'],
 ]
 
-const trendPoints = computed(() => {
-  if (!patch.value) return []
-  if (lang.value === 'all') return patch.value.trend || []
-  return (patch.value.trend_lang || {})[lang.value] || []
-})
-
-const barPoints = computed(() => (patch.value?.trend || []).slice())
+const trendPoints = computed(() => (statsNow.value?.daily || []).map((row) => ({
+  offset: row.day_offset,
+  date: row.utc_date,
+  reviews: row.reviews,
+  rate: row.reviews > 0 ? percent(row.recommended / row.reviews) : null,
+})))
 
 const chartFoot = computed(() => {
   const valid = trendPoints.value.filter((x) => x.rate != null)
@@ -179,7 +155,7 @@ const chartFoot = computed(() => {
 })
 
 const phaseCards = computed(() => {
-  const s = statsNow.value
+  const s = statsNow.value?.phases || {}
   return [
     { key: 'before', name: '更新前 14 天', d: s.before },
     { key: 'release', name: '更新当日', d: s.release },
@@ -187,19 +163,31 @@ const phaseCards = computed(() => {
   ]
 })
 
-/* language_compare 里 all 是聚合值，和具体语种并列会重复计数，单独排除 */
-const langRows = computed(() => (patch.value?.language_compare || []).filter((r) => r.lang !== "all"))
+const langRows = computed(() => LANGS.slice(1).map(([language]) => {
+  const stats = patch.value.statistics[language]
+  return {
+    lang: language,
+    before_rate: percent(stats.phases.before.rate),
+    after_rate: percent(stats.phases.after.rate),
+    delta: stats.change_percentage_points,
+  }
+}).filter((row) => row.delta != null))
 
 /* ------------------------------------------------------------ 改动条目 */
 
-const quotesFor = (itemId) =>
-  verified.value.filter((e) => e.patch_id === p.value.patch_id && e.item_id === itemId)
+const quotesFor = (itemId) => (patch.value?.quotes || [])
+  .filter((quote) => quote.item_id === itemId)
+  .map((quote) => ({
+    ...quote,
+    url: isHttpUrl(quote.steam_review_url) ? quote.steam_review_url : '',
+    created_at: quote.created_ts ? new Date(quote.created_ts * 1000).toISOString().replace('T', ' ') : '',
+  }))
 
 const toggleItem = (id) => {
   openItem.value = openItem.value === id ? null : id
 }
 
-const itemHitCount = computed(() => items.value.filter((i) => i.mentions > 0).length)
+const itemHitCount = computed(() => items.value.filter((i) => i.zh_rule_hits > 0).length)
 
 /* ------------------------------------------------------------ Hive 评测列表 */
 
@@ -276,7 +264,7 @@ const askQuestions = computed(() => {
 
 const askIntro = computed(
   () =>
-    `已载入 ${p.value.game}「${p.value.title_zh || p.value.patch_name}」的窗口统计与 ${comments.value.length} 条评测样本，` +
+    `已载入 ${p.value.game}「${p.value.title_zh || p.value.patch_name}」的窗口统计，` +
     `可以直接问推荐率变化、语种差异或改动条目的讨论情况。`
 )
 
@@ -286,9 +274,7 @@ const askLink = (q) =>
 /* ------------------------------------------------------------ 导航与标签 */
 
 const gameVersionCount = computed(() => {
-  if (!index.value || !patch.value) return ''
-  const g = index.value.games.find((x) => String(x.appid) === String(p.value.appid))
-  return g ? `${g.patches.length} 个版本窗口` : ''
+  return patch.value ? `${patch.value.game_version_count} 个版本窗口` : ''
 })
 
 const navItems = computed(() => [
@@ -301,7 +287,12 @@ const navItems = computed(() => [
 
 function setTab(key) {
   activeTab.value = key
-  router.replace({ query: { ...route.query, tab: key === 'overview' ? undefined : key } })
+  const query = { ...route.query, tab: key === 'overview' ? undefined : key }
+  if (key !== 'items') {
+    delete query.item
+    delete query.review
+  }
+  router.replace({ query })
 }
 </script>
 
@@ -313,7 +304,11 @@ function setTab(key) {
       找不到版本「{{ route.params.patchId }}」的数据。<router-link to="/">返回总览</router-link>
     </div>
 
-    <div v-else-if="loading" class="empty" style="margin-top: 40px">正在加载版本数据…</div>
+    <div v-else-if="loading" class="empty" style="margin-top: 40px">正在从 Hive 加载版本数据…</div>
+
+    <div v-else-if="loadError" class="empty" style="margin-top: 40px">
+      Hive 版本数据加载失败。<button class="btn btn-ghost btn-sm" @click="boot">重新加载</button>
+    </div>
 
     <template v-else-if="patch">
       <div class="breadcrumbs">
@@ -341,15 +336,15 @@ function setTab(key) {
           <h1 class="patch-title">{{ p.title_zh || p.patch_name }}</h1>
           <div class="patch-sub">
             {{ p.patch_name }} · 发布于 {{ fmtDate(p.release_date) }} ·
-            {{ patch.delta_pp == null ? '' : statusText(patch.delta_pp) }}
+            {{ statusText(deltaAll) }}
           </div>
 
           <div class="tag-row">
             <span class="tag">{{ p.platform || 'PC / Steam' }}</span>
             <span class="tag gray">AppID {{ p.appid }}</span>
             <span class="tag gray">{{ items.length }} 项改动</span>
-            <span v-if="patch.delta_pp != null" class="tag" :class="patch.delta_pp >= 0 ? 'up' : 'down'">
-              {{ fmtDelta(patch.delta_pp) }} pp
+            <span v-if="deltaAll != null" class="tag" :class="deltaAll >= 0 ? 'up' : 'down'">
+              {{ fmtDelta(deltaAll) }} pp
             </span>
           </div>
 
@@ -362,14 +357,12 @@ function setTab(key) {
             </div>
             <div class="meta-row">
               <span class="k">窗口评论</span>
-              <span class="v">
-                {{ fmtInt(patch.window_reviews_total) }} 条（其中 {{ fmtInt(patch.pool_reviews) }} 条进入样本池）
-              </span>
+              <span class="v">{{ fmtInt(countReviews(statsAll.phases)) }} 条（全部语种）</span>
             </div>
           </div>
 
           <div class="action-row">
-            <a v-if="p.source_url" class="btn btn-green" :href="p.source_url" target="_blank" rel="noopener">
+            <a v-if="announcementUrl" class="btn btn-green" :href="announcementUrl" target="_blank" rel="noopener">
               查看原始公告
             </a>
             <router-link class="btn btn-blue" :to="'/ask?patch=' + encodeURIComponent(p.patch_id)">
@@ -413,15 +406,16 @@ function setTab(key) {
             推荐率趋势
             <span class="hint">窗口 −14 ～ +14 天，虚线为更新日</span>
             <span class="right flex">
-              <span
+              <button
                 v-for="[k, label] in LANGS"
                 :key="k"
                 class="chip"
                 :class="{ on: lang === k }"
+                :aria-pressed="lang === k"
                 @click="lang = k"
               >
                 {{ label }}
-              </span>
+              </button>
             </span>
           </h3>
           <LineChart :points="trendPoints" />
@@ -435,9 +429,9 @@ function setTab(key) {
         <div class="panel">
           <h3 class="panel-title">
             每日评论量
-            <span class="hint">更新当日讨论量通常出现峰值，可作为窗口有效性佐证</span>
+            <span class="hint">{{ langName(lang) }} · 29 天</span>
           </h3>
-          <BarChart :points="barPoints" />
+          <BarChart :points="trendPoints" />
         </div>
 
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px">
@@ -447,12 +441,12 @@ function setTab(key) {
               <div v-for="ph in phaseCards" :key="ph.key" class="phase-card">
                 <div class="name">{{ ph.name }}</div>
                 <template v-if="ph.d">
-                  <div class="rate">{{ fmtPct(ph.d.rate, 1) }}</div>
+                  <div class="rate">{{ fmtPct(percent(ph.d.rate), 1) }}</div>
                   <div class="cnt">{{ fmtInt(ph.d.reviews) }} 条评价 · 推荐 {{ fmtInt(ph.d.recommended) }}</div>
                   <div class="bar-bg">
                     <div
                       class="bar-fill"
-                      :style="{ width: Math.max(0, Math.min(100, ph.d.rate || 0)) + '%' }"
+                      :style="{ width: (percent(ph.d.rate) || 0) + '%' }"
                     ></div>
                   </div>
                 </template>
@@ -483,7 +477,7 @@ function setTab(key) {
         <div class="panel">
           <h3 class="panel-title">
             版本改动条目
-            <span class="hint">来自官方更新公告，关键词由组内人工整理；命中数为窗口内评测关键词近似统计</span>
+            <span class="hint">29 天窗口 · 中文 NLP 规则命中次数与各语种已复核引文</span>
           </h3>
 
           <div v-if="!items.length" class="empty">该版本没有登记改动条目</div>
@@ -494,7 +488,15 @@ function setTab(key) {
             class="item-block"
             :class="{ open: openItem === it.item_id }"
           >
-            <div class="item-card" @click="toggleItem(it.item_id)">
+            <div
+              class="item-card"
+              role="button"
+              tabindex="0"
+              :aria-expanded="openItem === it.item_id"
+              @click="toggleItem(it.item_id)"
+              @keydown.enter.prevent="toggleItem(it.item_id)"
+              @keydown.space.prevent="toggleItem(it.item_id)"
+            >
               <div class="idx">{{ it.item_id }}</div>
               <div>
                 <div class="t">
@@ -508,9 +510,9 @@ function setTab(key) {
                 </div>
               </div>
               <div class="metric">
-                <div class="n">{{ fmtInt(it.mentions) }}</div>
-                <div class="u">窗口提及</div>
-                <div class="toggle">{{ openItem === it.item_id ? '收起引文 ▲' : '查看引文 ▼' }}</div>
+                <div class="n">{{ fmtInt(it.zh_rule_hits) }}</div>
+                <div class="u">中文 NLP 规则命中次数</div>
+                <div class="toggle">已复核引文 {{ fmtInt(it.verified_quote_count) }} 条 · {{ openItem === it.item_id ? '收起 ▲' : '展开 ▼' }}</div>
               </div>
             </div>
 
@@ -530,10 +532,9 @@ function setTab(key) {
         <div class="panel">
           <h3 class="panel-title">窗口说明</h3>
           <div class="muted small">
-            共 {{ items.length }} 条改动，其中 {{ itemHitCount }} 条在窗口内被评测正文直接提及。命中数采用「官方条目 +
-            别名表」做不区分大小写的子串匹配，仅衡量该改动在评测中的能见度，不等价于情感极性；多数 Steam
-            评测不会逐条点评更新内容，因此该数值普遍偏低属于正常现象。点击条目可查看与 Agent
-            同源的已复核引文，并跳转 Steam 原文。
+            {{ items.length }} 项改动中，有 {{ itemHitCount }} 项在中文评测中命中规则。
+            规则命中次数合计更新前 14 天、发布当日和更新后 14 天。已复核引文另按各语种的原文计数，
+            包括使用不同措辞的评测。展开条目即可查看原句和 Steam 链接。
           </div>
         </div>
       </section>
@@ -645,10 +646,32 @@ function setTab(key) {
             <li>评测清洗：BBCode / HTML 标记剥离、换行折叠、非法记录剔除（口径见交付包 FIELD_DICTIONARY）。</li>
             <li>窗口：更新日前 14 天、更新当日、更新后 14 天，按 UTC 日期切分。</li>
             <li>推荐率：voted_up 为 true 的评论数 ÷ 窗口内有效评论数，缺失 voted_up 不计入。</li>
-            <li>改动条目关键词命中：官方条目 + 组内别名表，对正文做不区分大小写的包含匹配，仅作能见度参考。</li>
+            <li>改动统计按条目分别列出窗口内中文 NLP 规则的命中次数，以及各语种中已核对原文的引文条数。</li>
           </ul>
         </div>
       </section>
     </template>
   </main>
 </template>
+
+<style scoped>
+.item-card .idx {
+  width: auto;
+  min-width: 34px;
+  padding-inline: 5px;
+  justify-self: start;
+}
+@media (min-width: 640px) {
+  .item-block .item-card {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+}
+@media (max-width: 639px) {
+  .item-block .item-card {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+  .item-card .idx {
+    grid-column: 1 / -1;
+  }
+}
+</style>

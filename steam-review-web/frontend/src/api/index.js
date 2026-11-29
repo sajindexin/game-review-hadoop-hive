@@ -48,6 +48,8 @@ export const loadIndex = () => getJson('/api/index')
 
 export const loadPatch = (patchId) => getJson('/api/patch/' + encodeURIComponent(patchId))
 
+export const loadVersionPage = (patchId) => getJson('/api/versions/' + encodeURIComponent(patchId) + '/page')
+
 export const loadReviews = (patchId, params) =>
   getJson('/api/versions/' + encodeURIComponent(patchId) + '/reviews?' + new URLSearchParams(params))
 
