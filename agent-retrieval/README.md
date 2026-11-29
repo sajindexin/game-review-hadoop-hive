@@ -18,6 +18,7 @@
 | **已复核引文接入** | `data_sources/verified_quotes.jsonl`（469 条） | 上游版本分析模块 `c26c38a` 提交的原文件，哈希校验一致，优先于数据集原文 |
 | 48 道验收题 | `eval/acceptance.jsonl`、`eval/run_acceptance.py` | 覆盖数字、已复核原文、语言/阶段筛选、条目相关度、空态、拒答；**当前 48/48 通过** |
 | 联调说明 | [`docs/HANDOFF_WEB.md`](docs/HANDOFF_WEB.md) | 给 Web 端的 5 分钟接入清单 |
+| **Hive 构建产物** | [`docs/HIVE.md`](docs/HIVE.md)、`tools/build_from_hive.py` | 从 `game_review_upload.gr_*` 生成同格式 `data_hive/`，`--data data_hive` 直接跑 |
 | 接口说明 | [`docs/API.md`](docs/API.md) | 完整字段与错误码 |
 | 设计说明 | [`docs/DESIGN.md`](docs/DESIGN.md) | 数据流、打分、证据分级、防幻觉策略 |
 
@@ -51,6 +52,23 @@ python eval/run_acceptance.py
 脚本会在分支下一层自动查找 `items/items.jsonl`、`patches/patches.jsonl`、`更新前后对比.csv`，不依赖中文目录名前缀。
 
 `data/` 是生成物（约 40MB），不入库；换机器只要重新跑第 1 步。
+
+### 从 Hive 构建（第 5 部分）
+
+数据已经进 Hive 时，不用再找 488.5 万条的原始 parquet，直接从 `game_review_upload.gr_*` 生成同格式产物：
+
+```powershell
+# 前置：加入项目 Tailscale；仓库根目录有 hive_service/；装 requirements-hive.txt
+$env:HIVE_HOST='hive.hujiayuan.com'; $env:HIVE_PORT='10000'; $env:HIVE_AUTH='NONE'
+
+python -m tools.build_from_hive --out data_hive     # 约 10–12 秒
+python -m src.cli --data data_hive serve --port 8000
+python eval/run_acceptance.py --data data_hive      # 48/48
+```
+
+产物与 `data/` 同格式，`Agent` / `Router` / `API` 一行不用改。没有 Tailscale 时，可以用桌面那份
+`Parquet交付_数据入仓` 走 `--source parquet` 核对同一套产物。连接配置、表清单、归一化规则和排错见
+[`docs/HIVE.md`](docs/HIVE.md)。
 
 ## 它怎么回答
 
@@ -134,7 +152,8 @@ $env:GRA_LLM_BASE_URL="https://api.deepseek.com/v1"  # 可选，OpenAI 兼容即
 | 项目 | 怎么验的 | 结果 |
 |---|---|---|
 | 48 道验收题 | `python eval/run_acceptance.py` | ✅ 48/48，见 `eval/REPORT.md` |
-| 冒烟测试 | `python -m unittest discover -s tests` | ✅ 30/30 |
+| 冒烟测试 | `python -m unittest discover -s tests` | ✅ 49/49（原 30 + Hive 取数层 19） |
+| Hive 产物 | `python -m tools.build_from_hive --out data_hive` + `--data data_hive` 跑上面三项 | ✅ meta 26/75/62007/469；48/48、39/39、49/49 |
 | 已复核引文 | 469 条全部入索引，20 个版本 37 项改动 | ✅ 引用带 `verified=true` 与 Steam 链接 |
 | 阶段编辑规则 | 469 条里 55 条按原 `find_evidence` 规则会被排除 | ✅ 已保留字段并在 `search_verified` 同步过滤 |
 | 同义词词典 | `python eval/run_lexicon_eval.py`（39 条同义/繁体/英文/错字问法） | ✅ Hit@1 39/39 |
@@ -179,6 +198,7 @@ POST http://127.0.0.1:8000/api/agent/ask
 ```
 agent-retrieval/
 ├── tools/build_knowledge.py    # parquet + 上游版本分析模块分支 + 已复核引文 -> catalog/corpus/索引
+├── tools/build_from_hive.py    # Hive game_review_upload.gr_* -> data_hive/（同格式产物）
 ├── tools/build_lexicon.py      # 人工重点词 + LLM 扩词 -> 同义词表
 ├── data_sources/
 │   ├── verified_quotes.jsonl   # 上游版本分析模块 469 条已复核引文（原样保留，勿改）
@@ -194,6 +214,7 @@ agent-retrieval/
 │   ├── bm25.py                 # 纯 numpy BM25 + 倒排索引
 │   ├── dense.py                # 向量编码（hash 兜底 / BGE 可选）
 │   ├── catalog.py              # 版本目录、指标表、版本号解析
+│   ├── hive_repo.py            # Hive 取数层（hive_service / Parquet 交付包两种后端）
 │   ├── retrieval.py            # 评测/已复核引文/公告检索、候选条目
 │   ├── agent.py                # 路由 -> 工具 -> 模板作答
 │   ├── router.py               # LLM 结构化路由 + 规则兜底
@@ -201,8 +222,8 @@ agent-retrieval/
 │   └── cli.py                  # ask / serve / meta
 ├── web/                        # 演示页（原生 JS，无需构建）
 ├── eval/                       # 48 道验收题 + 词典评测 + 报告
-├── docs/                       # API.md / DESIGN.md
-└── tests/test_smoke.py         # 冒烟测试
+├── docs/                       # API.md / DESIGN.md / HIVE.md
+└── tests/                      # test_smoke.py（30）+ test_hive_repository.py（19）
 ```
 
 ## 数据版本

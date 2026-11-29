@@ -1,7 +1,9 @@
 """评测条目解析：同义/变体/错字/多语言问法能不能命中正确改动。"""
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -12,8 +14,12 @@ from src.agent import Agent  # noqa: E402
 from src.retrieval import KnowledgeBase  # noqa: E402
 
 
-def main() -> int:
-    kb = KnowledgeBase(ROOT / "data")
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", default=os.environ.get("GRA_DATA_DIR") or str(ROOT / "data"),
+                    help="知识库目录，默认 data；Hive 产物用 data_hive")
+    args = ap.parse_args(argv)
+    kb = KnowledgeBase(Path(args.data))
     agent = Agent(kb)
     cases = [json.loads(l) for l in (ROOT / "eval" / "paraphrase.jsonl").read_text("utf-8").splitlines() if l.strip()]
     hit1 = hit3 = 0

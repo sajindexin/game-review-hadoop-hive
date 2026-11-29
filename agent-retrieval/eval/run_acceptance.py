@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from collections import Counter
@@ -109,9 +110,11 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", default=str(ROOT / "eval" / "last_run.json"))
     ap.add_argument("--md", default=str(ROOT / "eval" / "REPORT.md"))
+    ap.add_argument("--data", default=os.environ.get("GRA_DATA_DIR") or str(ROOT / "data"),
+                    help="知识库目录，默认 data；Hive 产物用 data_hive")
     args = ap.parse_args()
 
-    kb = KnowledgeBase(ROOT / "data")
+    kb = KnowledgeBase(Path(args.data))
     agent = Agent(kb)
     cases = [json.loads(l) for l in (ROOT / "eval" / "acceptance.jsonl").read_text("utf-8").splitlines() if l.strip()]
 

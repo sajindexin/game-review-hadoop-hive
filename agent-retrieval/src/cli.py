@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -16,7 +17,8 @@ def _kb(path: str) -> KnowledgeBase:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="game-review-agent")
-    ap.add_argument("--data", default="data")
+    ap.add_argument("--data", default=os.environ.get("GRA_DATA_DIR") or "data",
+                    help="知识库目录，默认 data；从 Hive 构建的产物用 data_hive")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_ask = sub.add_parser("ask", help="问一个问题")

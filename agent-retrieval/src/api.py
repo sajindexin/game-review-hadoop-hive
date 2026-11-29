@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -65,7 +66,8 @@ class CandidateQuery(BaseModel):
     top_k: int = Field(default=3, ge=1, le=10)
 
 
-def create_app(data_dir: str | Path = "data") -> FastAPI:
+def create_app(data_dir: str | Path | None = None) -> FastAPI:
+    data_dir = data_dir or os.environ.get("GRA_DATA_DIR") or "data"
     kb = KnowledgeBase(Path(data_dir))
     agent = Agent(kb)
 

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+# 默认跑本地 data/；用 GRA_DATA_DIR=data_hive 可对 Hive 产物跑同一套冒烟
+DATA_DIR = Path(os.environ.get("GRA_DATA_DIR") or (ROOT / "data"))
 
 from src.agent import Agent  # noqa: E402
 from src.retrieval import KnowledgeBase  # noqa: E402
@@ -44,7 +48,7 @@ class _FakeClient:
 class KnowledgeBaseTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.kb = KnowledgeBase(ROOT / "data")
+        cls.kb = KnowledgeBase(DATA_DIR)
         cls.agent = Agent(cls.kb)
 
     def test_catalog_shape(self) -> None:
@@ -176,7 +180,7 @@ class BuildPathTest(unittest.TestCase):
 class RouterTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.kb = KnowledgeBase(ROOT / "data")
+        cls.kb = KnowledgeBase(DATA_DIR)
         cls.patch = cls.kb.catalog.patch("sdv_20201221_15")
         cls.items = cls.kb.catalog.items_of("sdv_20201221_15")
 
@@ -250,7 +254,7 @@ class ApiTest(unittest.TestCase):
         from fastapi.testclient import TestClient
         from src.api import create_app
 
-        cls.client = TestClient(create_app(ROOT / "data"))
+        cls.client = TestClient(create_app(DATA_DIR))
 
     def test_health(self) -> None:
         r = self.client.get("/health")

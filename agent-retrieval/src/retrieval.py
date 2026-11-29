@@ -50,9 +50,11 @@ class KnowledgeBase:
         self._global_syn: dict[str, list[str]] = self._load_global_synonyms()
         self._build_item_index()
 
-    @staticmethod
-    def _load_global_synonyms() -> dict[str, list[str]]:
-        path = Path(__file__).resolve().parents[1] / "data_sources" / "lexicon" / "global_synonyms.json"
+    def _load_global_synonyms(self) -> dict[str, list[str]]:
+        # 数据目录里带了（从 Hive 构建的产物）就用它，否则回退仓库里的源文件
+        path = self.dir / "lexicon_global.json"
+        if not path.exists():
+            path = Path(__file__).resolve().parents[1] / "data_sources" / "lexicon" / "global_synonyms.json"
         if not path.exists():
             return {}
         data = json.loads(path.read_text("utf-8"))

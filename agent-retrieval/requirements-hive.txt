@@ -1,0 +1,4 @@
+# 从 Hive 构建 data_hive/ 时才需要（同时也是仓库根目录 hive_service/ 的依赖）。
+# 真实 Hive 连接建议 Python 3.12：PyHive 0.7.0 在 3.14 上需要本地编译。
+PyHive[hive_pure_sasl]==0.7.0
+thrift>=0.16,<1

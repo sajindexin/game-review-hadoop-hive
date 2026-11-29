@@ -8,3 +8,5 @@ server.log
 eval/last_run.json
 data_sources/lexicon/llm_raw.json
 data_sources/lexicon/mined_candidates.jsonl
+data_hive/
+.hive_cache/
