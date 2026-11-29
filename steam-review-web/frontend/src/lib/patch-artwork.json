@@ -1,0 +1,158 @@
+{
+  "rust_20230706_deep_sea": {
+    "appid": 252490,
+    "source_url": "https://rust.facepunch.com/news/deep-sea/",
+    "image_url": "https://files.facepunch.com/paddy/20230630/abyss_diversuit_hero.jpg",
+    "type": "og"
+  },
+  "rust_20241003_world_2": {
+    "appid": 252490,
+    "source_url": "https://rust.facepunch.com/news/world_update_2",
+    "image_url": "https://files.facepunch.com/paddy/20240905/rust_worldupdate_preview_25.jpg",
+    "type": "og"
+  },
+  "rust_20250501_jungle": {
+    "appid": 252490,
+    "source_url": "https://rust.facepunch.com/news/jungle-update",
+    "image_url": "https://files.facepunch.com/Alistair/128/04/2025/7j63/jungleUpdate_biome_16%20%281%29.jpg",
+    "type": "og"
+  },
+  "sdv_20191126_14": {
+    "appid": 413150,
+    "source_url": "https://steamcommunity.com/games/413150/announcements/detail/1612781115533247067",
+    "image_url": "https://clan.akamai.steamstatic.com/images/11170746/068271dd3e99b76f2b15ce5c596f910f09b2eb41.png",
+    "type": "companion_capsule"
+  },
+  "sdv_20201221_15": {
+    "appid": 413150,
+    "source_url": "https://steamcommunity.com/games/413150/announcements/detail/5364315219806928037",
+    "image_url": "https://clan.akamai.steamstatic.com/images/11170746/748c5c821513cd76832d5012e82f478c748c2b57.png",
+    "type": "companion_capsule"
+  },
+  "sdv_20240319_16": {
+    "appid": 413150,
+    "source_url": "https://steamcommunity.com/games/413150/announcements/detail/7280704029871643311",
+    "image_url": "https://clan.akamai.steamstatic.com/images/11170746/28c008fe475dc58261dad92fd2515239c53f1e09.png",
+    "type": "companion_capsule"
+  },
+  "steam_105600_20200516": {
+    "appid": 105600,
+    "source_url": "https://steamcommunity.com/games/105600/announcements/detail/2205019689483623800",
+    "image_url": "https://clan.akamai.steamstatic.com/images/3949769/6b96773545335f2869022bef130a1f772c69377f.png",
+    "type": "capsule"
+  },
+  "steam_105600_20220928": {
+    "appid": 105600,
+    "source_url": "https://steamcommunity.com/games/105600/announcements/detail/3306227167871195807",
+    "image_url": "https://clan.akamai.steamstatic.com/images/3949769/526de2afb6b002d32b040ad32a45a577e1a0b14e.png",
+    "type": "capsule"
+  },
+  "steam_1245620_20221207": {
+    "appid": 1245620,
+    "source_url": "https://steamcommunity.com/games/1245620/announcements/detail/3639501785064268309",
+    "image_url": "https://clan.akamai.steamstatic.com/images/41005067/43d618e61036b07a2da0a2ac718723e6ebbcd23f.png",
+    "type": "capsule"
+  },
+  "steam_1245620_20240620": {
+    "appid": 1245620,
+    "source_url": "https://steamcommunity.com/games/1245620/announcements/detail/4175480871056853673",
+    "image_url": "https://clan.akamai.steamstatic.com/images/41005067/4f82dd301398f09e65780646204d3e924061d700.jpg",
+    "type": "capsule"
+  },
+  "steam_2358720_20240923": {
+    "appid": 2358720,
+    "source_url": "https://steamcommunity.com/games/2358720/announcements/detail/4675388674375798113",
+    "image_url": "https://clan.akamai.steamstatic.com/images/44524500/5b76f83787730046cabf3ccebf1b65fb6759e23e.jpg",
+    "type": "capsule"
+  },
+  "steam_2358720_20241214": {
+    "appid": 2358720,
+    "source_url": "https://steamcommunity.com/games/2358720/announcements/detail/527580578293220146",
+    "image_url": "https://clan.akamai.steamstatic.com/images/44524500/bc7a17ae68133d97a0a2d7b499cbaf870232a3d7.jpg",
+    "type": "capsule"
+  },
+  "steam_271590_20230613": {
+    "appid": 271590,
+    "source_url": "https://steamcommunity.com/games/271590/announcements/detail/3687931965610034196",
+    "image_url": "https://clan.akamai.steamstatic.com/images/6144970/a3efc0718b8106210c41efaaf4a3b4101a0c4303.jpg",
+    "type": "capsule"
+  },
+  "steam_271590_20240625": {
+    "appid": 271590,
+    "source_url": "https://steamcommunity.com/games/271590/announcements/detail/4225021101189316336",
+    "image_url": "https://clan.akamai.steamstatic.com/images/6144970/424df5febcc8dd4545459abd93531ea5b3774cc4.jpg",
+    "type": "capsule"
+  },
+  "steam_359550_20231206": {
+    "appid": 359550,
+    "source_url": "https://steamcommunity.com/games/359550/announcements/detail/3888358641530619980",
+    "image_url": "https://clan.akamai.steamstatic.com/images/8328525/a4e0a25d9272f6e8cfefd1d262e6efe4fd029023.jpg",
+    "type": "capsule"
+  },
+  "steam_359550_20240312": {
+    "appid": 359550,
+    "source_url": "https://steamcommunity.com/games/359550/announcements/detail/4121428166598261176",
+    "image_url": "https://clan.akamai.steamstatic.com/images/8328525/e861d6ef93aadd715bdabc073ea32592cf04193d.jpg",
+    "type": "capsule"
+  },
+  "steam_4000_20240313": {
+    "appid": 4000,
+    "source_url": "https://steamcommunity.com/games/garrysmod/announcements/detail/4148450398126303381",
+    "image_url": "https://clan.akamai.steamstatic.com/images/742793/794a73b3a297ab73f030c29ff730dadf66a73539.png",
+    "type": "capsule"
+  },
+  "steam_4000_20250326": {
+    "appid": 4000,
+    "source_url": "https://steamcommunity.com/games/garrysmod/announcements/detail/521961040610590765",
+    "image_url": "https://clan.akamai.steamstatic.com/images/742793/977b97290c09c778bda6b25d22cbf35ce61dbb28.png",
+    "type": "capsule"
+  },
+  "steam_440_20171020": {
+    "appid": 440,
+    "source_url": "https://steamcommunity.com/games/TF2/announcements/detail/2363687317212933735",
+    "image_url": "https://clan.akamai.steamstatic.com/images/554111/631210a02e8f5edb29f3cef1bc29c8906ff2b36d.jpg",
+    "type": "body"
+  },
+  "steam_440_20230712": {
+    "appid": 440,
+    "source_url": "https://steamcommunity.com/games/TF2/announcements/detail/3665415870913833023",
+    "image_url": "https://clan.akamai.steamstatic.com/images/554111/d3b96f0f8fc6e57e606d16eb5ee955607dd5627f.jpg",
+    "type": "capsule"
+  },
+  "steam_550_20200924": {
+    "appid": 550,
+    "source_url": "https://steamcommunity.com/games/L4D2/announcements/detail/2801759323340305753",
+    "image_url": "https://clan.akamai.steamstatic.com/images/964095/7d2f6694cce879023d14cdaa25662f1ccc7ed498.png",
+    "type": "capsule"
+  },
+  "steam_550_20210708": {
+    "appid": 550,
+    "source_url": "https://steamcommunity.com/games/L4D2/announcements/detail/2990935241286354881",
+    "image_url": null,
+    "type": "game_fallback"
+  },
+  "steam_570_20230420": {
+    "appid": 570,
+    "source_url": "https://steamcommunity.com/games/dota2/announcements/detail/5657125992547620672",
+    "image_url": "https://clan.akamai.steamstatic.com/images/3703047/a85289fa2be0854a08a57f8c76d927c1cd38e385.jpg",
+    "type": "capsule"
+  },
+  "steam_570_20240523": {
+    "appid": 570,
+    "source_url": "https://steamcommunity.com/games/dota2/announcements/detail/5991554339562872857",
+    "image_url": "https://clan.akamai.steamstatic.com/images/3703047/20246e3ed17e94352b9fdc475c3387d683c9bfe8.png",
+    "type": "capsule"
+  },
+  "steam_730_20240207": {
+    "appid": 730,
+    "source_url": "https://steamcommunity.com/games/CSGO/announcements/detail/4064004264605245459",
+    "image_url": "https://clan.akamai.steamstatic.com/images/3381077/7ef81aae3930cd6fb1f1fe16864b1c2ec82d9940.png",
+    "type": "companion_capsule"
+  },
+  "steam_730_20241002": {
+    "appid": 730,
+    "source_url": "https://steamcommunity.com/games/CSGO/announcements/detail/4674264042200250913",
+    "image_url": "https://clan.akamai.steamstatic.com/images/3381077/f1a91d7a87158c2287a7bb95162d1df586d816b0.png",
+    "type": "companion_capsule"
+  }
+}

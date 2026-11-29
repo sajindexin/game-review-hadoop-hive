@@ -1,7 +1,8 @@
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SubNav from '../components/SubNav.vue'
+import GameArtwork from '../components/GameArtwork.vue'
 import { askAgent, loadIndex, loadPatch } from '../api'
 import { esc, fmtDate, fmtInt } from '../lib/format'
 import { localAnswer, pct, pp, renderBackendAnswer } from '../lib/answers'
@@ -20,6 +21,7 @@ const chatBody = ref(null)
 
 let seq = 0
 const nextId = () => ++seq
+let bootSequence = 0
 
 /* 顶栏显示的是否走接口模式。构建产物由 server.py 托管，始终同源可用。 */
 const useBackend = true
@@ -101,25 +103,29 @@ function focusLastBot() {
 async function ask(text) {
   const q = (text || '').trim()
   if (!q || busy.value || !data.value) return
+  const sequence = bootSequence
+  const context = data.value
 
   busy.value = true
   input.value = ''
   pushMessage('user', esc(q))
   await scrollToEnd()
+  if (sequence !== bootSequence) return
 
   let html
   try {
     if (useBackend) {
-      const json = await askAgent(data.value.patch.patch_id, q)
-      html = renderBackendAnswer(json, data.value)
+      const json = await askAgent(context.patch.patch_id, q)
+      html = renderBackendAnswer(json, context)
     } else {
-      html = localAnswer(q, data.value)
+      html = localAnswer(q, context)
     }
   } catch (e) {
-    html = `<p>问答接口暂时不可用（${esc(e.message)}），已回退到本地规则引擎。</p>` + localAnswer(q, data.value)
+    html = `<p>问答接口暂时不可用（${esc(e.message)}），已回退到本地规则引擎。</p>` + localAnswer(q, context)
   }
 
   await new Promise((r) => setTimeout(r, 260))
+  if (sequence !== bootSequence) return
   pushMessage('bot', html)
   focusLastBot()
   busy.value = false
@@ -136,14 +142,22 @@ function switchPatch(id) {
 /* ------------------------------------------------------------ 加载 */
 
 async function boot() {
+  const sequence = ++bootSequence
   loading.value = true
   notFound.value = false
+  busy.value = false
+  data.value = null
   messages.value = []
 
-  try {
-    index.value = await loadIndex()
-  } catch (e) {
-    index.value = null
+  if (!index.value) {
+    try {
+      const result = await loadIndex()
+      if (sequence !== bootSequence) return
+      index.value = result
+    } catch (e) {
+      if (sequence !== bootSequence) return
+      index.value = null
+    }
   }
 
   let id = route.query.patch
@@ -158,8 +172,11 @@ async function boot() {
   }
 
   try {
-    data.value = await loadPatch(id)
+    const result = await loadPatch(id)
+    if (sequence !== bootSequence) return
+    data.value = result
   } catch (e) {
+    if (sequence !== bootSequence) return
     notFound.value = true
     loading.value = false
     return
@@ -175,10 +192,13 @@ async function boot() {
   )
 
   const q = route.query.q
-  if (q) setTimeout(() => ask(q), 320)
+  if (q) setTimeout(() => {
+    if (sequence === bootSequence) ask(q)
+  }, 320)
 }
 
 onMounted(boot)
+watch(() => route.query.patch, boot)
 </script>
 
 <template>
@@ -269,6 +289,7 @@ onMounted(boot)
 
           <div class="side-card">
             <h3>当前上下文</h3>
+            <GameArtwork v-if="p.appid" class="context-game-art" :appid="p.appid" :name="p.game" :patch-id="p.patch_id" eager />
             <div class="small" style="line-height: 1.9">
               <div v-for="row in ctxRows" :key="row[0]">
                 {{ row[0] }}：<b v-if="row[2]" style="color: #fff">{{ row[1] }}</b
