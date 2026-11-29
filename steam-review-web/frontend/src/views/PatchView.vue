@@ -187,7 +187,7 @@ const toggleItem = (id) => {
   openItem.value = openItem.value === id ? null : id
 }
 
-const itemHitCount = computed(() => items.value.filter((i) => i.mentions > 0).length)
+const itemHitCount = computed(() => items.value.filter((i) => i.zh_rule_hits > 0).length)
 
 /* ------------------------------------------------------------ Hive 评测列表 */
 
@@ -477,7 +477,7 @@ function setTab(key) {
         <div class="panel">
           <h3 class="panel-title">
             版本改动条目
-            <span class="hint">官方公告条目 · Hive 窗口内评测提及次数</span>
+            <span class="hint">29 天窗口 · 中文 NLP 规则命中次数与各语种已复核引文</span>
           </h3>
 
           <div v-if="!items.length" class="empty">该版本没有登记改动条目</div>
@@ -510,9 +510,9 @@ function setTab(key) {
                 </div>
               </div>
               <div class="metric">
-                <div class="n">{{ fmtInt(it.mentions) }}</div>
-                <div class="u">窗口提及</div>
-                <div class="toggle">{{ openItem === it.item_id ? '收起引文 ▲' : '查看引文 ▼' }}</div>
+                <div class="n">{{ fmtInt(it.zh_rule_hits) }}</div>
+                <div class="u">中文 NLP 规则命中次数</div>
+                <div class="toggle">已复核引文 {{ fmtInt(it.verified_quote_count) }} 条 · {{ openItem === it.item_id ? '收起 ▲' : '展开 ▼' }}</div>
               </div>
             </div>
 
@@ -532,8 +532,9 @@ function setTab(key) {
         <div class="panel">
           <h3 class="panel-title">窗口说明</h3>
           <div class="muted small">
-            {{ items.length }} 项改动中，{{ itemHitCount }} 项在窗口内有评测提及记录。
-            提及次数为更新前 14 天、更新日和更新后 14 天之和。展开条目可查看已复核引文和 Steam 原文链接。
+            {{ items.length }} 项改动中，有 {{ itemHitCount }} 项在中文评测中命中规则。
+            规则命中次数合计更新前 14 天、发布当日和更新后 14 天。已复核引文另按各语种的原文计数，
+            包括使用不同措辞的评测。展开条目即可查看原句和 Steam 链接。
           </div>
         </div>
       </section>
@@ -645,10 +646,32 @@ function setTab(key) {
             <li>评测清洗：BBCode / HTML 标记剥离、换行折叠、非法记录剔除（口径见交付包 FIELD_DICTIONARY）。</li>
             <li>窗口：更新日前 14 天、更新当日、更新后 14 天，按 UTC 日期切分。</li>
             <li>推荐率：voted_up 为 true 的评论数 ÷ 窗口内有效评论数，缺失 voted_up 不计入。</li>
-            <li>改动条目关键词命中：官方条目 + 组内别名表，对正文做不区分大小写的包含匹配，仅作能见度参考。</li>
+            <li>改动统计按条目分别列出窗口内中文 NLP 规则的命中次数，以及各语种中已核对原文的引文条数。</li>
           </ul>
         </div>
       </section>
     </template>
   </main>
 </template>
+
+<style scoped>
+.item-card .idx {
+  width: auto;
+  min-width: 34px;
+  padding-inline: 5px;
+  justify-self: start;
+}
+@media (min-width: 640px) {
+  .item-block .item-card {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+}
+@media (max-width: 639px) {
+  .item-block .item-card {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+  .item-card .idx {
+    grid-column: 1 / -1;
+  }
+}
+</style>

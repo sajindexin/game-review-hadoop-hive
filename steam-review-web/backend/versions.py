@@ -45,8 +45,9 @@ COMPARISON_COLUMNS = (
 )
 ITEM_COLUMNS = (
     "appid, patch_id, item_id, title, title_en, section, description, "
-    "source_url, aliases_zh, aliases_en, annotation_note"
+    "source_url, aliases_zh, aliases_en, annotation_note, zh_rule_hits, verified_quote_count"
 )
+ITEM_VIEW = "v_patch_item_window_counts"
 DAILY_COLUMNS = "utc_date, day_offset, reviews, recommended, recommendation_rate, edited_after_window"
 EVIDENCE_COLUMNS = (
     "appid, patch_id, item_id, item_title, review_id, language_std, phase, "
@@ -220,14 +221,13 @@ class VersionAPI:
                     )
                     for language in PAGE_LANGUAGES
                 }
-                items_task = pool.submit(self._rows, "patch_items", ITEM_COLUMNS, cache_ttl=PAGE_CACHE_TTL)
-                mentions_task = pool.submit(
-                    self._rows, "item_patch_summary", "patch_id, item_id, pre_14d, release_day, post_14d",
-                    database="nlp_topic", cache_ttl=PAGE_CACHE_TTL,
+                items_task = pool.submit(self._rows, ITEM_VIEW, ITEM_COLUMNS, cache_ttl=PAGE_CACHE_TTL)
+                quotes_task = pool.submit(
+                    self._rows, "verified_quotes", EVIDENCE_COLUMNS, "day_offset BETWEEN -14 AND 14",
+                    cache_ttl=PAGE_CACHE_TTL,
                 )
-                quotes_task = pool.submit(self._rows, "verified_quotes", EVIDENCE_COLUMNS, cache_ttl=PAGE_CACHE_TTL)
                 daily = {language: task.result() for language, task in daily_tasks.items()}
-                items, mentions, quotes = items_task.result(), mentions_task.result(), quotes_task.result()
+                items, quotes = items_task.result(), quotes_task.result()
 
         def in_version(row):
             return (row["appid"], row["patch_id"]) == (version["appid"], patch_id)
@@ -236,13 +236,7 @@ class VersionAPI:
             language: _page_statistics([row for row in rows if in_version(row)], language)
             for language, rows in daily.items()
         }
-        window_mentions = {
-            row["item_id"]: sum(row[phase] or 0 for phase in ("pre_14d", "release_day", "post_14d"))
-            for row in mentions if row["patch_id"] == patch_id
-        }
         changes = self._prepare_changes([row for row in items if in_version(row)])
-        for item in changes:
-            item["mentions"] = window_mentions.get(item["item_id"], 0)
         return {
             "source": "hive",
             "version": version,
@@ -277,11 +271,13 @@ class VersionAPI:
         where, params = (BASE_FILTER, key) if item_id is None else (
             BASE_FILTER + " AND item_id = %s", (*key, item_id),
         )
-        return self._prepare_changes(self._rows("patch_items", ITEM_COLUMNS, where, params))
+        return self._prepare_changes(self._rows(ITEM_VIEW, ITEM_COLUMNS, where, params))
 
     @staticmethod
     def _prepare_changes(changes: list[dict]) -> list[dict]:
         for item in changes:
+            # Older clients read mentions as the Chinese rule-hit count.
+            item["mentions"] = item["zh_rule_hits"]
             item["aliases_zh"] = _string_array(item["aliases_zh"])
             item["aliases_en"] = _string_array(item["aliases_en"])
         return sorted(changes, key=lambda item: item["item_id"])

@@ -42,11 +42,26 @@ class DatasetApiTests(unittest.TestCase):
         self.assertTrue(cacheable, f"{url} 应可缓存")
         return payload
 
-    def test_index_matches_source(self):
-        self.assertEqual(
-            json.dumps(self._payload("/api/index"), sort_keys=True, ensure_ascii=False),
-            json.dumps(source_payload("index.js"), sort_keys=True, ensure_ascii=False),
-        )
+    def test_index_matches_source_in_static_mode(self):
+        """/api/index 默认走 Hive（失败回退），这里只校验"静态模式"下与源文件一致。
+
+        Hive 模式返回的字段口径已由 test_home_api / test_home_hive_e2e 覆盖；
+        本用例守的是回退路径别把静态包改坏。
+        """
+        from backend import routes
+
+        original = routes.HOME_SOURCE
+        routes.configure_home_source("static")
+        try:
+            payload = self._payload("/api/index")
+        finally:
+            routes.configure_home_source(original)
+
+        source = source_payload("index.js")
+        # 回退时只多一个 source.engine 标注，其余字段必须与源文件完全一致
+        self.assertEqual(payload["source"].pop("engine"), "static")
+        self.assertNotIn("engine", source["source"])
+        self.assertEqual(payload, source)
 
     def test_nlp_topics_matches_source(self):
         self.assertEqual(

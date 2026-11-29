@@ -26,13 +26,10 @@ class VersionDetailTests(unittest.TestCase):
             return self.daily
         tables = {
             "hadoop_delivery.patches": [{"appid": 7, "patch_id": "v0", "release_date": "2019-07-01"}, self.version],
-            "hadoop_delivery.patch_items": [
-                {**self.version, "item_id": item, "aliases_zh": "[]", "aliases_en": "[]"}
-                for item in ("A", "B")
-            ],
-            "nlp_topic.item_patch_summary": [
-                {"patch_id": "v1", "item_id": "A", "pre_14d": 1, "release_day": 2, "post_14d": 3,
-                 "out_of_window": 100},
+            "hadoop_delivery.v_patch_item_window_counts": [
+                {**self.version, "item_id": item, "aliases_zh": "[]", "aliases_en": "[]",
+                 "zh_rule_hits": hits, "verified_quote_count": quotes}
+                for item, hits, quotes in (("A", 6, 0), ("B", 0, 1))
             ],
             "hadoop_delivery.verified_quotes": [
                 {**self.version, "item_id": "B", "review_id": "9", "phase": "release_day",
@@ -52,6 +49,8 @@ class VersionDetailTests(unittest.TestCase):
         self.assertIsNone(result["statistics"]["en"]["change_percentage_points"])
         self.assertIsNone(result["statistics"]["en"]["phases"]["release"]["rate"])
         self.assertEqual([(row["item_id"], row["mentions"]) for row in result["changes"]], [("A", 6), ("B", 0)])
+        self.assertEqual([(row["zh_rule_hits"], row["verified_quote_count"]) for row in result["changes"]],
+                         [(6, 0), (0, 1)])
         self.assertEqual(result["quotes"][0]["phase"], "release")
         self.assertEqual(result["quotes"][0]["item_id"], "B")
         self.assertTrue(result["quotes"][0]["steam_review_url"].endswith("/recommended/7/"))

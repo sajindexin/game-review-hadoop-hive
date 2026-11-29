@@ -1,7 +1,6 @@
 # Steam 评测分析台 · 前端
 
-复刻 Steam 商店 / 社区视觉语言的静态前端，用来演示「选游戏和版本 → 查指标 → 提问 → 看引文 → 点开原文」这条完整链路。
-离线页面使用仓库内的导出数据包。版本 API 通过公共 Hive 服务从数据仓库取数。
+从游戏目录选取版本，可查看更新前后的评测量和推荐率，按改动查阅已复核的玩家原文。Web 服务同时托管 Vue 页面与 API，版本详情和评测列表通过 HiveServer2 读取共享数据。
 
 ## 目录
 
@@ -26,6 +25,7 @@ steam-review-web/
 ├─ backend/
 │  ├─ common.py          统一错误类型 ApiError
 │  ├─ dataset.py         静态数据集 → JSON 接口（读 data/*.js 并原样返回）
+│  ├─ home.py            首页 /api/index 与 /api/meta 的 Hive 数据源
 │  ├─ versions.py        Hive 版本分析接口
 │  └─ routes.py          GET 路由分发 + 错误映射
 ├─ data/
@@ -40,6 +40,7 @@ steam-review-web/
 ├─ screenshots-nlp/      NLP 洞察页截图（旧静态版）
 ├─ screenshots-vue/      Vue 3 版的四个页面截图
 ├─ docs/
+│  ├─ 首页接入Hive说明.md  index/meta 的 Hive 查询、指标口径与 ETag
 │  ├─ Vue3迁移说明.md     前端改造的目录对照、关键决策与验证记录
 │  ├─ NLP前端展示说明.md  11 类主题 + 75 项改动的前端落点、口径与验证记录
 │  ├─ 联调记录-唐宇杰.md  与 agent-retrieval 的真实联调记录（第 7 章用这份）
@@ -48,10 +49,14 @@ steam-review-web/
 │  └─ resp-*.json        本地规则引擎的五类响应
 ├─ test_server.py        问答引擎单元测试
 ├─ test_dataset_api.py   数据接口与源文件一致性测试
+├─ test_home_api.py      首页数据源与查询统计测试（DuckDB）
+├─ test_home_hive_e2e.py 首页 HTTP 接口测试（模拟 Hive 客户端）
 └─ tools/
    ├─ export_web_data.py 从 parquet + 组内 CSV/JSONL 生成 data/ 的导出脚本
    ├─ export_nlp_data.py 从 NLP 模块结果生成 data/nlp/ 的导出脚本
-   └─ test_nlp_page.js   用 CDP 驱动真实点击，验证 NLP 页的筛选与排序
+   ├─ test_nlp_page.js   用 CDP 驱动真实点击，验证 NLP 页的筛选与排序
+   ├─ test_home_page.js  验证首页搜索、筛选与排序
+   └─ serve_with_fake_hive.py 用 Parquet 数据进行离线联调
 ```
 
 ## 前端技术栈
@@ -81,25 +86,42 @@ Vue 3 + Vue Router + Vite，单文件组件写法，源码在 `frontend/src`，�
 
 ## 启动步骤
 
-**方式一：直接用构建产物（最省事）**
+### 完整演示（共享 Hive 与已构建的页面）
 
-```bash
-cd steam-review-web
-python server.py --port 8021
+在项目的 Tailscale 网络中打开 PowerShell，进入含 `uv.lock` 的仓库根目录，使用 Python 3.12 或更高版本及 uv。以下命令安装公共 Hive 客户端、配置 HiveServer2 并启动 Web 服务。仓库已包含前端构建产物。
+
+```powershell
+uv sync --all-packages --locked
+$env:HIVE_HOST = 'hive.hujiayuan.com'
+$env:HIVE_PORT = '10000'
+$env:HIVE_USERNAME = 'hive'
+$env:HIVE_DATABASE = 'default'
+$env:HIVE_AUTH = 'NONE'
+$env:HIVE_CONNECT_TIMEOUT = '45'
+$env:HIVE_QUERY_TIMEOUT = '140'
+uv run --locked python steam-review-web/server.py --port 8021 --data-source hive
 ```
 
-`site/` 已入库，克隆下来就能跑，不需要 npm。
+在第二个 PowerShell 窗口验证连接和真实版本页面。
 
-**方式二：改前端源码（开发模式）**
+```powershell
+(Invoke-RestMethod 'http://127.0.0.1:8021/api/health/hive').status
+$page = Invoke-RestMethod 'http://127.0.0.1:8021/api/versions/sdv_20201221_15/page'
+$page.source
+$page.changes | Select-Object item_id, zh_rule_hits, verified_quote_count
+```
+
+健康检查返回 `ok`，版本数据来源返回 `hive`。打开 [星露谷物语 1.5 版本详情](http://127.0.0.1:8021/patch/sdv_20201221_15)，可以切换语种、展开改动引文及翻阅评测。若接口返回 503，先在运行服务的终端检查上述环境变量及 `Test-NetConnection hive.hujiayuan.com -Port 10000`。新部署的集群还需安装下文的改动统计视图。
+
+完整演示使用 `--data-source hive`，首页和版本详情页直接读共享 Hive。默认的 `--data-source auto` 优先查询 Hive，连接失败时首页使用已发布的数据包。单独演示离线首页可指定 `--data-source static`。[首页接入 Hive 说明](docs/首页接入Hive说明.md)
+
+### 修改前端源码
+
+开发时，在已配置 Hive 的仓库根目录运行 `uv run --locked python steam-review-web/server.py --port 8077`。另开终端，从仓库根目录启动 Vite，开发服务器会把 `/api` 请求转到 8077 端口。
 
 ```bash
-# 终端 1：后端
-cd steam-review-web
-python server.py --port 8077
-
-# 终端 2：Vite 开发服务器，/api 自动代理到 8077
 cd steam-review-web/frontend
-npm install
+npm ci
 npm run dev          # http://127.0.0.1:5180
 ```
 
@@ -117,9 +139,8 @@ npm run build        # 输出到 steam-review-web/site/
 cd agent-retrieval
 python -m src.cli serve --port 8000
 
-# 终端 2：前端指定后端地址
-cd steam-review-web
-python server.py --port 8066 --agent-base http://127.0.0.1:8000
+# 终端 2：在已配置 Hive 的仓库根目录启动 Web 服务
+uv run --locked python steam-review-web/server.py --port 8066 --agent-base http://127.0.0.1:8000
 ```
 
 启动日志会打印当前问答后端与回退策略。后端挂掉时自动回退本地规则引擎，页面不白屏。
@@ -128,29 +149,25 @@ python server.py --port 8066 --agent-base http://127.0.0.1:8000
 
 ## Hive 版本 API
 
-版本查询复用 [公共 Hive 客户端](../docs/hive-service.md)，直接读取 [已验收的 `hadoop_delivery` 表](../docs/hive-data-acceptance.md#3-版本目录hive-统计与模型证据)。按服务文档配置项目 Tailscale 与 Hive 后，在仓库根目录启动。
+版本查询复用[公共 Hive 客户端](../docs/hive-service.md)，直接读取[版本统计与复核证据](../docs/hive-data-acceptance.md#3-版本目录hive-统计与模型证据)。在新集群上导入源表后，从仓库根目录执行一次以下 Hive DDL。组内共享集群已安装此视图，日常使用按上文的完整演示步骤启动。
 
-```powershell
-uv sync --all-packages --locked
-$env:HIVE_HOST = 'hive.hujiayuan.com'
-$env:HIVE_PORT = '10000'
-$env:HIVE_AUTH = 'NONE'
-uv run --locked python steam-review-web/server.py --port 8021
+```bash
+beeline -u 'jdbc:hive2://hive.hujiayuan.com:10000/default' -n hive -f steam-review-web/sql/version_item_window_counts.hql
 ```
 
 | 入口 | 可选参数 | Hive 来源及返回内容 |
 | --- | --- | --- |
 | `GET /api/versions` | `appid` | `patches` 目录及 `patch_comparison` 的全语种 `summary` |
 | `GET /api/versions/{patch_id}` | `appid` | 版号、上线日、窗口、公告和全语种摘要 |
-| `GET /api/versions/{patch_id}/changes` | `appid`、`item_id` | `patch_items` 的中英文名称、别名、说明和公告链接 |
+| `GET /api/versions/{patch_id}/changes` | `appid`、`item_id` | 官方改动的中英文名称、别名、公告链接、中文规则命中次数及各语种已复核引文数 |
 | `GET /api/versions/{patch_id}/stats` | `appid`、`language_group` | `patch_daily`、`patch_phase`、`patch_comparison` 的逐日、阶段和前后统计 |
 | `GET /api/versions/{patch_id}/evidence` | `appid`、`item_id`、`phase`、`language_group`、`offset`、`limit` | `verified_quotes` 的原句、复核标记、公告、Steam 原页和分页 |
-| `GET /api/versions/{patch_id}/page` | `appid` | Vue 详情页所需的版本与公告、三种语种的 29 天及三阶段统计、改动提及次数、已复核引文 |
+| `GET /api/versions/{patch_id}/page` | `appid` | 版本与公告、三种语种视图的 29 天及三阶段统计、各改动的中文规则命中次数和已复核引文 |
 | `GET /api/versions/{patch_id}/reviews` | `appid`、`phase`、`verdict`、`language_group`、`offset`、`limit` | `game_reviews.reviews_v1` 的窗口评测正文、时间、语种、推荐状态、有用票数、Steam 原页和分页 |
 
 `/patch/{patch_id}` 通过详情页接口读取 Hive。切换全部语种、简繁中文或英语时，阶段统计、推荐率折线和评测量柱图同步更新。阶段推荐率按各阶段的推荐数除以评测数，净变化由未舍入的比例计算。
 
-改动提及次数来自 `nlp_topic.item_patch_summary` 的前 14 天、发布日及后 14 天之和。复核引文链接读取 `hadoop_delivery.verified_quotes.steam_review_url`。详情页共用五分钟的 Hive 查询缓存，缓存到期后的首次访问需要等 Hive 查询完成。
+`hadoop_delivery.v_patch_item_window_counts` 按游戏、版本和官方改动列出两个指标。`zh_rule_hits` 合计 `nlp_topic.item_patch_summary` 中更新前 14 天、发布日和更新后 14 天的中文 NLP 规则命中次数。旧字段 `mentions` 是它的兼容别名。`verified_quote_count` 来自 `hadoop_delivery.verified_quotes`，计入同一条目在 29 天内各语种已核对的引文。一条评测可能采用规则词表之外的措辞，因此规则命中为零的改动也可有复核引文。详情页缓存 5 分钟，原文链接读取 `steam_review_url`。
 
 评测列表在版本详情页的「评测列表」标签按需加载 Hive 数据。查询窗口采用版本目录的 UTC 日期（首尾均包含），按发表时间降序、评测 ID 降序排列。
 
@@ -217,8 +234,7 @@ GET /api/versions/sdv_20201221_15/page
 - **两种评论口径**（页面上均有标注，报告里请用 Hive 口径）：
   - `window_reviews_total`：Hive 口径，三阶段有效评论合计，对应 `分阶段统计.csv`；
   - `pool_reviews`：其中正文长度 40–1400 的可分析样本数，用于抽取引文与评测样本。
-- **改动条目提及数**：官方条目 + 组内人工别名表，对评测正文做不区分大小写的子串匹配。
-  只衡量「该改动有没有被说」，不代表「说好还是说坏」，页面标注为近似指标。
+- **版本页改动统计**采用共享 Hive 的中文 NLP 规则命中次数。历史导出包里的 `mentions` 来自导出脚本的别名子串匹配。核对当前版本页时请使用上文的 Hive 视图。
 - **评论样本**：每版本从窗口内取 200 条高赞 + 700 条随机，过滤 ASCII 艺术刷屏后，
   优先保留 7 条中文样本，再按阶段与极性补齐，约 27 条/版本。
 - **原文链接**：`https://steamcommunity.com/profiles/<steamid>/recommended/<appid>/`。
@@ -243,7 +259,7 @@ python -m tools.build_knowledge `
   --web-verified-out ../steam-review-web/data/verified.js
 ```
 
-详情页加载 `data/verified.js`，按版本和改动条目展示已复核原文。该文件与 Agent 复核索引使用同一批记录；点击 Agent 问答中的复核引文入口可以定位到详情页的对应评测。
+当前版本详情页从 Hive 的 `verified_quotes` 读取原句与 Steam 链接。`data/verified.js` 供导出接口使用，也可与同批 Agent 复核索引核对。
 
 ## 接口契约
 
@@ -258,8 +274,8 @@ python -m tools.build_knowledge `
 
 | 接口 | 说明 | 大小 | 缓存 |
 | --- | --- | --- | --- |
-| `GET /api/meta` | 轻量元信息：12 款游戏 + 26 个版本 ID 清单 | 1.7 KB | ETag |
-| `GET /api/index` | 完整总览：游戏、版本、推荐率区间 | 9 KB | ETag |
+| `GET /api/meta` | 轻量元信息：12 款游戏 + 26 个版本 ID 清单（数据源可选 Hive） | 1.7 KB | ETag |
+| `GET /api/index` | 完整总览：游戏、版本、推荐率区间（数据源可选 Hive） | 9 KB | ETag |
 | `GET /api/versions/<patch_id>/page` | 版本详情、三种语种的统计、改动和复核引文 | 随版本而异 | 服务端 5 分钟 |
 | `GET /api/patch/<patch_id>` | 单个版本包：趋势、阶段统计、改动条目、评论样本 | 平均 23 KB | ETag |
 | `GET /api/nlp/topics` | 11 类主题情感的四维切片 | 145 KB | ETag |
@@ -354,4 +370,4 @@ VITE_API_BASE=http://localhost:8080/review-api npm run build
 - 封面为程序化渐变色块，不含真实游戏美术资源，避免版权与外部依赖。
 - 页面样式模仿 Steam 仅为课程演示，与 Valve 无关。
 - 分语种统计中小语种样本可能只有几十条，页面已提示不宜直接下结论。
-- 「金核桃解锁」「火山地牢」在 1.5 窗口内没有任何评测提及，页面如实显示 0，不做补数。
+- 中文规则依赖词表，玩家可用其他措辞谈及同一项改动。各条目旁单独列出已核对原文的引文数，可展开查阅。
