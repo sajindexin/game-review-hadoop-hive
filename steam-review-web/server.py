@@ -33,7 +33,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from backend import dataset
-from backend.routes import api_error, dispatch_get
+from backend.routes import api_error, configure_home_source, dispatch_get, home_etag
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
@@ -543,6 +543,16 @@ class Handler(SimpleHTTPRequestHandler):
         if request.path != "/api" and not request.path.startswith("/api/"):
             return super().do_GET()
 
+        # 首页接口的 ETag 由缓存窗口推出，可以先判 304 再查库：
+        # 否则每次带着 If-None-Match 的请求都要先跑一遍 Hive 才被告知"没变"
+        early = home_etag(request.path)
+        if early and self.headers.get("If-None-Match") == early:
+            self.send_response(304)
+            self.send_header("ETag", early)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
+
         try:
             payload, cacheable = dispatch_get(request.path, request.query)
         except Exception as exc:
@@ -552,16 +562,20 @@ class Handler(SimpleHTTPRequestHandler):
 
         etag = None
         if cacheable:
-            digest = hashlib.sha256(
-                json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
-            ).hexdigest()[:32]
-            etag = f'W/"{digest}"'
-            if self.headers.get("If-None-Match") == etag:
-                self.send_response(304)
-                self.send_header("ETag", etag)
-                self.send_header("Cache-Control", "no-cache")
-                self.end_headers()
-                return
+            # 首页接口用"缓存窗口"做 ETag（见 home_etag）：内容在窗口内不变，
+            # 但用内容哈希的话，响应的 ETag 与提前短路的 ETag 对不上，304 永远命中不了
+            etag = early
+            if etag is None:
+                digest = hashlib.sha256(
+                    json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+                ).hexdigest()[:32]
+                etag = f'W/"{digest}"'
+                if self.headers.get("If-None-Match") == etag:
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.send_header("Cache-Control", "no-cache")
+                    self.end_headers()
+                    return
 
         self._send_json(200, payload, etag=etag)
 
@@ -625,9 +639,16 @@ def main():
         default="",
         help="检索 Agent 地址，如 http://127.0.0.1:8000；留空则用本地规则引擎",
     )
+    ap.add_argument(
+        "--data-source",
+        choices=("auto", "hive", "static"),
+        default="auto",
+        help="首页数据源：auto 先查 Hive 失败回退静态包（默认）；hive 只查 Hive；static 只读打包数据",
+    )
     args = ap.parse_args()
     AGENT_BASE = (args.agent_base or "").strip() or None
     dataset.configure(DATA)
+    configure_home_source(args.data_source)
 
     if not (SITE / "index.html").is_file():
         print("错误：未找到前端构建产物 site/index.html")
@@ -641,7 +662,14 @@ def main():
     print(f"前端：       Vue 3 构建产物（{SITE}）")
     print(f"接口：       POST http://127.0.0.1:{args.port}/api/ask")
     print(f"Hive 检查：  GET http://127.0.0.1:{args.port}/api/health/hive")
-    print(f"数据：       {idx['source']['games']} 款游戏 / {idx['source']['patches']} 个版本")
+    print(f"首页数据源：  {args.data_source}" + {
+        "auto": "（先查 Hive，不可用时回退静态包并在响应里标注）",
+        "hive": "（只查 Hive，失败直接报错）",
+        "static": "（只读 data/ 打包数据，不连 Hive）",
+    }[args.data_source])
+    if args.data_source != "static":
+        print(f"Hive 地址：  {os.environ.get('HIVE_HOST', '(未设置)')}:{os.environ.get('HIVE_PORT', '10000')}")
+    print(f"数据：       {idx['source']['games']} 款游戏 / {idx['source']['patches']} 个版本（静态包）")
     if AGENT_BASE:
         print(f"问答后端：   检索 Agent {AGENT_BASE}（不可用时自动回退本地规则引擎）")
     else:
