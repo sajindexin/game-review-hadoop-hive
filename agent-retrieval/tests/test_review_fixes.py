@@ -263,12 +263,16 @@ class ContractTest(_RouterTestCase):
         self.assertIn("窗口外 759", text)
 
     def test_ask_exposes_topic_stats_and_route_intent(self) -> None:
+        # 假 KB 只有 nlp.json 形态的 topic_windows，正好覆盖「旧索引运行时回退」：
+        # _answer_topics 会现场把 topic_windows 转成 main 的行式格式。
         res = self.agent.ask("更新后哪些方面的负面反馈增加了？",
                              appid="413150", patch_id="p1")
         self.assertEqual(res["route"]["intent"], "topic_change")
         self.assertIn("topic_stats", res)
-        self.assertEqual(res["topic_stats"]["intent"], "topic_change")
-        self.assertEqual(res["topic_stats"]["language"], "all")
+        # 合并 main 后主题问答统一走 _answer_topics / topic_stats.json，
+        # 结构化返回改为 main 契约（method / languages / phases / rows）。
+        self.assertEqual(res["topic_stats"]["phases"], ["before", "after"])
+        self.assertEqual(res["topic_stats"]["languages"], ["chinese", "en"])
         self.assertTrue(res["topic_stats"]["rows"])
         self.assertTrue(any(c["type"] == "topic" for c in res["citations"]))
 

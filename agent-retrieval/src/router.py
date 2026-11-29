@@ -171,6 +171,7 @@ class Router:
             "5. 天气、退款、客服、硬件、健康、考试等超出数据范围，用 outside；\n"
             "   游戏内作弊/外挂/封号讨论仍属于玩家评价，用 review，不要判 outside。\n"
             "6. 不要编造 item_id；不确定就留空数组。\n"
+            "7. 玩家讨论主题分布用 topic；按主题比较更新前后负面反馈数量用 topic_change。\n"
             "输出示例：{\"intent\":\"review\",\"phases\":[\"before\",\"after\"],"
             "\"item_ids\":[\"S15_01\"],\"language\":\"chinese\",\"ranking\":null,\"confidence\":0.9}"
         )

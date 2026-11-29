@@ -194,22 +194,35 @@ Base URL：`http://127.0.0.1:8000`（启动：`python -m src.cli serve --port 80
 **公告和原文不被抢走**：「这次更新主要改动了哪些方面？」是 `announcement`，
 「玩家讨论姜岛的原话有哪些？」是 `review`；只有明确问主题/情感分布才走 `topic`。
 
-#### 两个必带的筛选维度（PR #17 审查修复）
+#### 统一的数据产物与筛选维度（PR #17 第二轮复审修复）
 
-- **阶段**：`gr_nlp_item_sentiment_detail` 的 `window_bucket`
-  （`pre_14d` / `release_day` / `post_14d` / `out_of_window`）按 `phase` 或问题里的
-  “更新前 / 发布当天 / 更新后”筛选，**默认排除窗口外**。例如星露谷 1.5 的真实分布是
-  更新前 1 条、发布当天 0 条、更新后 4 条、窗口外 759 条；问“更新后”只返回 4 条，
-  不再把 759 条窗口外明细混进来。
-- **语言**：中文走 `gr_nlp_topic_detail_zh`（全量 535,623 行），英文走
-  `gr_nlp_topic_detail_en`（全量 1,120,567 行），两套词表独立标注，
-  按 `language` / 问题里的“中文 / 英文”取数并标明统计范围；未指定语种时为两套合计。
-  条目情感明细本身以中文证据为主（1,585/1,593 条），**不提供条目级语种筛选**，
-  这一限制会写进 `topic_stats.notes` 和回答里。
+两条构建路径都产出**同一个 `topic_stats.json`**，问答入口统一为 main 的
+`KnowledgeBase.topic_stats` / `Agent._answer_topics`，不再分别读 `nlp.json` 与
+`topic_stats.json`：
 
-主题明细表没有 `patch_id` / `window_bucket`，构建时按 `created_date` 把按日聚合结果
-归入 26 个版本窗口，编译成 `nlp.json` 的 `topic_windows`，因此主题统计也能按阶段取数；
-若该部分不可用会退化成“该游戏全时间线”，并在 `topic_stats.topic_scope` 里如实标注。
+| 构建路径 | 命令 | 主题产物 |
+|---|---|---|
+| 本地规则标注 | `tools/build_knowledge.py --nlp-results …` | `topic_stats.json`（`method=rule`） |
+| Hive 共享表 | `tools/build_from_hive.py --out data_hive` | `topic_stats.json`（`method=hive_window`）+ `nlp.json` |
+
+`topic_stats.json` 的行式为
+`{"patch_id","language","phase","aspect","name","sentiment","count"}`，其中
+`phase ∈ before / release / after`（**窗口外明细不进入前后对比**），
+`language ∈ chinese / en`。`sources` 列出实际可用的语种，缺少某语种时该语种查询返回
+`unsupported`，不会拿另一套词表冒充。
+
+- **阶段**：`topic_change` 固定 `phases=["before","after"]`，`topic` 用问题里显式写出的
+  “更新前 / 发布当天 / 更新后”，都没写则三段都算。
+- **语言**：中文走 `gr_nlp_topic_detail_zh`、英文走 `gr_nlp_topic_detail_en`
+  （本地路径分别是 `topic_sentiment_detail.csv.gz` 与 `topic_sentiment_detail_en.csv.gz`），
+  两套词表独立标注、不可混用；`language=chinese / en` 严格过滤 rows。
+- **主题变化口径**：只按所选语种的 `before_negative → after_negative` 统计，
+  **不再使用条目情感明细**。后者（`gr_nlp_item_sentiment_detail`）没有语种列、
+  1,585/1,593 条是中文证据，只保存在 `nlp.json` 里作细粒度参考，不参与按语种的前后对比，
+  也不会被标成英文统计。星露谷 1.5 的真实结果：中文「性能/优化/BUG」10 → 67，
+  英文「付费/氪金」1 → 11。
+- 只有早期 `nlp.json`、没有 `topic_stats.json` 的旧索引，会在运行时用同一份
+  `topic_windows` 现场转换，仍然返回正常答案而不是 `unsupported`。
 
 #### 响应契约（与 Web 前端 `server.py::adapt_agent_response` 对齐）
 
@@ -218,31 +231,31 @@ Base URL：`http://127.0.0.1:8000`（启动：`python -m src.cli serve --port 80
 
 ```json
 {
-  "route": {"intent": "topic", "phases": ["after"], "language": "en"},
-  "answer": "统计口径：英文；更新后 14 天；条目情感按版本窗口分桶（已排除窗口外 759 条）…[1]",
-  "numbers": [{"label": "情感标注评测条数", "value": 4, "unit": "条", "language_group": "en"}],
-  "citations": [{"id": 1, "type": "topic", "title": "玩家讨论主题与情感分布",
-                 "detail": "英文 · 更新后 14 天 · 条目按 window_bucket 筛选（NLP 统计，不是逐条引文）",
-                 "source": "Hive NLP：game_review_upload.gr_nlp_item_sentiment_detail + game_review_upload.gr_nlp_topic_detail_en",
-                 "url": "https://steamcommunity.com/...", "snippet": ""}],
+  "route": {"intent": "topic_change", "phases": ["before", "after"], "language": "en"},
+  "answer": "《星露谷物语》1.5（英文 · 更新前14天、更新后14天 · 规则弱标注）[1]\n负向主题标签数增加的方面：\n1. 付费/氪金：1 → 11（+10）…[1]",
+  "numbers": [],
+  "citations": [{"id": 1, "type": "topic", "title": "NLP 主题情感统计",
+                 "detail": "英文 · 更新前14天、更新后14天 · 规则弱标注",
+                 "source": "Hive NLP 主题明细（en）：gr_nlp_topic_detail_en",
+                 "url": "", "snippet": ""}],
   "topic_stats": {
-    "method": "hive_nlp", "intent": "topic", "patch_id": "...", "appid": "413150",
-    "language": "en", "language_label": "英文",
-    "phases": ["after"], "window_buckets": ["post_14d"], "window_labels": ["更新后 14 天"],
-    "include_out_of_window": false, "excluded_out_of_window_rows": 759,
-    "item_scope": "patch_window_bucket", "topic_scope": "patch_window",
-    "topic_scope_label": "该版本窗口内",
-    "item_rows_in_scope": 4, "topic_rows_in_scope": 166779,
-    "rows": [{"aspect": "content", "label": "内容 / 玩法", "count": 166779}],
-    "items": [], "notes": ["条目情感明细以中文证据为主，未提供条目级语种筛选"]
+    "method": "rule",
+    "languages": ["en"],
+    "phases": ["before", "after"],
+    "rows": [{"aspect": "monetization", "name": "付费/氪金",
+              "positive": 0, "negative": 12, "neutral": 0, "total": 12,
+              "before_negative": 1, "after_negative": 11,
+              "before_total": 1, "after_total": 11, "negative_change": 10}]
   },
   "evidence_status": "none"
 }
 ```
 
 前端注意：`type="topic"` 是**统计**不是原文，别按 `review` 渲染成“玩家原话”；
-它没有 `review_id`，`links.stats` 仍可跳版本页。数据来自 `data_hive/nlp.json`；
-`data/` 没有该文件时，该类问题返回空态并在 `topic_stats.notes` 说明原因。
+它没有 `review_id`，`links.stats` 仍可跳版本页。`topic_stats.rows` 是 main 的行式结构
+（`name` / `before_negative` / `after_negative` / `negative_change` / `total`），
+本地 `data/` 与 Hive `data_hive/` 完全一致。索引里既没有 `topic_stats.json` 也没有
+`nlp.json` 时，该类问题返回 `unsupported` 并提示重新构建知识库。
 
 ### status 约定
 
@@ -258,9 +271,9 @@ Base URL：`http://127.0.0.1:8000`（启动：`python -m src.cli serve --port 80
 | type | 内容 | 前端展示 |
 |---|---|---|
 | `metric` | 指标表出处；`url` 为空，用 `links.stats` 跳“查看统计” | 指标卡片 |
+| `topic` | NLP 主题情感统计，`source` 为明细文件名 | 主题统计出处 |
 | `announcement` | 官方改动条目，`url` 为官方公告链接 | “查看公告” |
 | `review` | 玩家原话，`url` 为 Steam 评测永久链接 | “查看原文” |
-| `topic` | 玩家讨论主题 / 情感分布（Hive NLP 聚合），`url` 为官方公告链接 | “主题统计”卡片，**不要**当逐条引文渲染 |
 
 `links.evidence` 是第一个条目的原文入口（兼容旧版）；一个问题提到多个改动时，
 额外返回 `links.evidence_items`，每个条目一个入口：
@@ -276,6 +289,13 @@ Base URL：`http://127.0.0.1:8000`（启动：`python -m src.cli serve --port 80
 
 `kind=verified` 指向版本反馈页（已复核库）；`kind=steam` 表示该条目只有未复核原文，
 直接指向 `citations[].url` 的 Steam 原页，避免跳到空结果。
+
+主题类问题的 `route.intent` 为 `topic` 或 `topic_change`，统计数据放在 `topic_stats`：
+
+- `method` 为 `rule`，`languages`、`phases` 给出实际统计范围。
+- `rows` 每项含 `aspect`、`name`、`positive`、`negative`、`neutral`、`total`。
+- `before_negative`、`after_negative`、`negative_change`、`before_total`、`after_total` 用于前后对比。前后对比固定排除发布当天。未纳入查询的阶段对应字段为 `null`。
+- `citations` 返回 `type=topic` 的明细文件出处。
 
 ### evidence_status
 - `verified_quotes`：引文来自上游版本分析模块的 469 条已复核关联，`citations[].verified=true`，前端应显示“已复核”徽标；
