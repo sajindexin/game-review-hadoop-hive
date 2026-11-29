@@ -2,8 +2,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SubNav from '../components/SubNav.vue'
+import GameArtwork from '../components/GameArtwork.vue'
 import { loadIndex } from '../api'
-import { artStyle, initialOf } from '../lib/art'
 import { deltaClass, fmtDate, fmtDelta, fmtInt, fmtPct, fmtTime, statusText } from '../lib/format'
 
 const route = useRoute()
@@ -199,7 +199,7 @@ const sourceLabel = computed(() => {
       <!-- 头图区 -->
       <section class="hero">
         <router-link v-if="latest" class="hero-main" :to="patchLink(latest.patch_id)">
-          <div class="art" :style="{ background: artStyle(latest.appid, 120) }"></div>
+          <GameArtwork class="art" :appid="latest.appid" :name="latest.game" variant="library_hero" eager />
           <div class="inner">
             <div class="kicker">本周焦点更新</div>
             <h1>{{ latest.title_zh || latest.patch_name }}</h1>
@@ -215,7 +215,7 @@ const sourceLabel = computed(() => {
             class="mini-card"
             :to="patchLink(p.patch_id)"
           >
-            <span class="thumb" :style="{ background: artStyle(p.appid, 160) }"></span>
+            <GameArtwork class="thumb" :appid="p.appid" :name="p.game" eager />
             <span>
               <span class="t">{{ p.title_zh || p.patch_name }}</span>
               <span class="s">{{ p.game }} · {{ fmtDelta(p.delta_pp) }} pp · {{ fmtDate(p.release_date) }}</span>
@@ -268,8 +268,7 @@ const sourceLabel = computed(() => {
           class="capsule"
           :to="patchLink(g.latest)"
         >
-          <span class="art" :style="{ background: artStyle(g.appid, 135) }"></span>
-          <span class="initial">{{ initialOf(g.name) }}</span>
+          <GameArtwork class="art" :appid="g.appid" :name="g.name" />
           <span class="badge">{{ g.patches.length }} 个版本</span>
           <span class="txt">
             <span class="n">{{ g.name }}</span>
@@ -324,7 +323,12 @@ const sourceLabel = computed(() => {
               @click="goPatch(p.patch_id)"
             >
               <td class="muted">{{ i + 1 }}</td>
-              <td>{{ p.game }}</td>
+              <td>
+                <span class="game-name-with-art">
+                  <GameArtwork class="game-thumb" :appid="p.appid" :name="p.game" />
+                  <span>{{ p.game }}</span>
+                </span>
+              </td>
               <td>
                 <span style="color: #fff">{{ p.title_zh || p.patch_name }}</span>
                 <span class="muted small"> {{ p.patch_name !== p.title_zh ? p.patch_name : '' }}</span>

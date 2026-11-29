@@ -68,10 +68,13 @@ Vue 3 + Vue Router + Vite，单文件组件写法，源码在 `frontend/src`，�
 | --- | --- |
 | `frontend/src/views/` | 四个页面组件：Home / Patch / Nlp / Ask |
 | `frontend/src/components/` | 公共组件：顶栏、二级导航、页脚、两张 SVG 图表、引文卡片、评测卡片 |
+| `frontend/public/game-art/` | 按 Steam AppID 保存的 12 款游戏官方横幅、封面及宽幅背景图 |
 | `frontend/src/lib/` | 纯函数：格式化、配色与封面、图表绘制、问答 HTML 拼装与本地规则引擎 |
 | `frontend/src/api/` | 接口封装，统一处理错误与 404 |
 | `frontend/src/styles/steam.css` | 全局样式（原样迁移，类名未改） |
 | `site/` | `npm run build` 的产物，由 `server.py` 托管，已入库 |
+
+游戏图片来自 Steam 官方 CDN（`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/`），文件名为 `header.jpg`、`capsule_616x353.jpg` 和 `library_hero.jpg`。Vite 构建时将 `public/game-art/` 复制到 `site/game-art/`，页面通过本地路径加载。
 
 路由（history 模式）：
 

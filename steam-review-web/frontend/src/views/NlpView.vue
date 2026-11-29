@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import SubNav from '../components/SubNav.vue'
+import GameArtwork from '../components/GameArtwork.vue'
 import { loadIndex, loadNlpItems, loadNlpTopics } from '../api'
 import { fmtDate, fmtInt } from '../lib/format'
 
@@ -135,6 +136,11 @@ const scopeText = computed(() => {
     return `${g ? g.name : game.value}｜全时间线（不限版本窗口）`
   }
   return '全部 12 款游戏｜全时间线（不限版本窗口）'
+})
+
+const scopeGame = computed(() => {
+  const appid = patch.value ? T.value?.patch_meta[patch.value]?.appid : game.value
+  return INDEX.value?.games.find((g) => String(g.appid) === String(appid))
 })
 
 /* ------------------------------------------------------------ 主题分布 */
@@ -335,6 +341,7 @@ const navItems = [
           <button v-if="!resetDisabled" class="chip chip-clear" @click="reset">重置</button>
         </div>
         <div id="scopeNote" class="nlp-scope">
+          <GameArtwork v-if="scopeGame" class="scope-game-art" :appid="scopeGame.appid" :name="scopeGame.name" eager />
           <span class="scope-label">当前口径</span>{{ scopeText }}
           <span class="scope-sep"></span>语种：{{ LANG_CN[lang] }}
           <span class="scope-sep"></span>命中 {{ fmtInt(totalHits) }} 条
@@ -471,8 +478,13 @@ const navItems = [
                   <span class="item-id">{{ r.item_id }}</span>
                 </td>
                 <td class="muted small">
-                  {{ r.game }}<br />
-                  <span class="muted">{{ r.patch_title_zh || r.patch_name }} · {{ fmtDate(r.release_date) }}</span>
+                  <span class="game-name-with-art">
+                    <GameArtwork class="game-thumb" :appid="r.appid" :name="r.game" />
+                    <span>
+                      {{ r.game }}<br />
+                      <span class="muted">{{ r.patch_title_zh || r.patch_name }} · {{ fmtDate(r.release_date) }}</span>
+                    </span>
+                  </span>
                 </td>
                 <td class="num pos">{{ r.total === 0 ? '—' : fmtInt(r.sentiment.positive) }}</td>
                 <td class="num neg">{{ r.total === 0 ? '—' : fmtInt(r.sentiment.negative) }}</td>
