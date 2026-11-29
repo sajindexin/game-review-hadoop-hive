@@ -224,7 +224,8 @@ class RouteCompatTest(_RouterTestCase):
     def test_topic_change_intent(self) -> None:
         route = self.router.route("更新后哪些方面的负面反馈增加了？", PATCH, [], None)
         self.assertEqual(route.intent, "topic_change")
-        self.assertEqual(route.phases, ["after"])
+        # 对齐 main：topic_change 是前后对比，phases 固定 before + after
+        self.assertEqual(route.phases, ["before", "after"])
 
     def test_topic_stays_topic(self) -> None:
         for question in ("更新后玩家主要在讨论什么？", "玩家关注哪些方面？",

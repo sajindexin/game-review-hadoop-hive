@@ -25,21 +25,36 @@ METRIC_RE = re.compile(r"推荐率|好评率|差评率|百分之|百分点|样�
 REVIEW_RE = re.compile(r"玩家|评价|评论|反馈|吐槽|抱怨|差评|好评|怎么说|原话|骂|夸|觉得")
 ANNOUNCE_RE = re.compile(r"公告|改了什么|改了啥|改动|更新内容|版本内容|更新日志|补丁说明|加了什么|加了啥|有什么新|新内容|什么新|哪些内容")
 WHY_RE = re.compile(r"为什么|为啥|原因|怎么回事|导致")
-# 明确要「逐条原文 / 官方改动」的问题优先于主题统计：
-# 「玩家讨论姜岛的原话有哪些？」是 review，「这次更新主要改动了哪些方面？」是 announcement。
+# main 的 TOPIC_RE + 上一轮保留的强主题特征；裸「讨论 / 关注 / 哪些方面」不进，
+# 避免误伤官方公告与逐条原文查询。
+TOPIC_RE = re.compile(
+    r"主题|话题|主要.{0,8}(讨论|聊|关注)|讨论.{0,5}(什么|哪些|最多)"
+    r"|哪些方面.{0,8}(反馈|评价|吐槽)"
+    r"|集中在|聊些什么|聊什么|在聊|情绪|情感|口碑分布|反馈分布|反馈集中"
+    r"|关注.{0,6}(方面|什么|哪些|主题)")
+# main 的 TOPIC_CHANGE_RE：增加 / 减少 / 变化都算前后对比（不能只认「增加」）
+TOPIC_CHANGE_RE = re.compile(r"增加|增多|上升|增长|变多|更多|恶化|升高|变化|差异"
+                             r"|减少|下降|变少|降低|变多|多了")
+NEGATIVE_RE = re.compile(r"负面|负向|差评|抱怨|吐槽|不满")
+# 明确要「逐条原文」的问题不是主题统计，但它不该压过 mixed / announcement / topic_change
 EXACT_QUOTE_RE = re.compile(
     r"原话|原文|引用|逐条|怎么说|怎么评价|举例|具体.{0,4}(评论|评价|评测)")
-# 主题变化问答（main / Web 前端已有契约：intent=topic_change + 结构化 topic_stats）
-TOPIC_CHANGE_RE = re.compile(
-    r"(负面|负向|差评|不满|抱怨|吐槽).{0,12}(增加|变多|上升|多了|恶化|变化|增长|升高)"
-    r"|(哪些|什么|哪).{0,6}(方面|主题|内容).{0,10}(负面|负向|差评).{0,8}(增加|变多|上升|变化)"
-    r"|(增加|变多|上升|恶化).{0,8}(负面|负向|差评|吐槽)")
-# 只有强主题特征才走 NLP 统计；裸「讨论 / 关注 / 哪些方面」太容易误伤公告与原文查询
-TOPIC_STRONG_RE = re.compile(
-    r"主题|话题|集中在|聊些什么|聊什么|在聊|情绪|情感|口碑分布|反馈分布"
-    r"|讨论.{0,6}(什么|哪些|最多)|主要.{0,6}(讨论|聊|关注)"
-    r"|关注.{0,6}(方面|什么|哪些|主题)|反馈集中")
-TOPIC_RE = TOPIC_STRONG_RE  # 保留旧名字，语义已收紧
+# 官方公告 / 官方改动类问题，即使带「原文 / 哪些方面」也应走 announcement
+ANNOUNCE_STRONG_RE = re.compile(r"公告|官方.{0,4}(改动|内容|说明)|改动了|改了什么|改了啥|更新内容|更新日志|补丁说明")
+# 指标类问题（推荐率等）即使带「原话」也应走 mixed，不能丢掉推荐率数字
+METRIC_STRONG_RE = re.compile(r"推荐率|好评率|差评率|百分点|占比|比例|多少条|条数|样本量")
+
+
+def topic_intent(question: str) -> str | None:
+    """main 的主题识别规则：公告 / 逐条原文不抢，负面+方面+变化词走 topic_change。"""
+    # 「改动/条目 + 提及/讨论」且不含主题/负面词 → 是公告或逐条原文，不是主题统计
+    if (re.search(r"改动|条目", question) and re.search(r"提及|提到|讨论", question)
+            and not re.search(r"主题|话题|负面|负向", question)):
+        return None
+    negative = bool(NEGATIVE_RE.search(question))
+    if TOPIC_RE.search(question) or (negative and "方面" in question):
+        return "topic_change" if negative and TOPIC_CHANGE_RE.search(question) else "topic"
+    return None
 METRIC_EXPLICIT_RE = re.compile(r"推荐率|好评率|差评率|百分点|占比|比例|多少条|条数|样本量")
 RANK_SCOPE_RE = re.compile(r"哪个版本|哪些版本|所有版本|全组|排名|排行|对比一下版本|哪次更新|哪个更新")
 RANK_EXTREME_RE = re.compile(r"最高|最低|最好|最差|最大|最小|最多|最少")
@@ -77,15 +92,48 @@ class Router:
     # ---- 对外入口 -----------------------------------------------------
     def route(self, question: str, patch: dict | None, items: list[dict] | None = None,
               language: str | None = None) -> Route:
+        # main 的做法：主题类问题直接走确定性规则，不经 LLM，避免模型把
+        # 「更新后哪些方面的负面反馈减少了？」误判成 review。
+        if topic_intent(question) and not OUTSIDE_RE.search(question):
+            return self._route_rules(question, patch, items or [], language)
         if self.available:
             try:
-                return self._route_llm(question, patch, items or [], language)
+                result = self._route_llm(question, patch, items or [], language)
             except Exception as exc:  # noqa: BLE001 - 路由失败必须降级，不能影响问答
-                fallback = self._route_rules(question, patch, items or [], language)
-                fallback.source = "rules_fallback"
-                fallback.reason = f"LLM 路由失败：{type(exc).__name__}: {exc}"[:200]
-                return fallback
-        return self._route_rules(question, patch, items or [], language)
+                result = self._route_rules(question, patch, items or [], language)
+                result.source = "rules_fallback"
+                result.reason = f"LLM 路由失败：{type(exc).__name__}: {exc}"[:200]
+                return result
+        else:
+            result = self._route_rules(question, patch, items or [], language)
+        return self._guard(question, result)
+
+    @staticmethod
+    def _guard(question: str, route: Route) -> Route:
+        """LLM 也会判错的确定性兜底（审查第二轮意见 #2）。
+
+        指标 + 原话必须保留推荐率 → mixed；官方公告原文 → announcement；
+        明确要逐条原话且不是主题统计 → review。只纠正明显误判，不碰 ranking/outside。
+        """
+        if route.intent in ("outside", "ranking"):
+            return route
+        q = question or ""
+        metric = bool(METRIC_STRONG_RE.search(q))
+        exact_quote = bool(EXACT_QUOTE_RE.search(q))
+        announce_strong = bool(ANNOUNCE_STRONG_RE.search(q))
+        topic = topic_intent(q)
+        if topic:
+            route.intent = topic
+            if topic == "topic_change":
+                route.phases = ["before", "after"]
+        elif metric and exact_quote and route.intent != "mixed":
+            route.intent = "mixed"
+        elif announce_strong and exact_quote and route.intent != "announcement":
+            route.intent = "announcement"
+        elif exact_quote and route.intent in ("topic", "topic_change"):
+            # 「玩家讨论姜岛的原话有哪些？」是逐条引文，不是主题统计
+            route.intent = "review"
+        return route
 
     # ---- LLM ---------------------------------------------------------
     def _route_llm(self, question: str, patch: dict | None, items: list[dict],
@@ -115,11 +163,11 @@ class Router:
             "   玩家原话/引用/逐条评价用 review（即使含“讨论”）；\n"
             "   “怎么看/怎么用/好玩吗/值得吗/体验如何”问的是玩家反馈，用 review，不是 announcement；\n"
             "   问“为什么差评多”用 why；指标+原话混合用 mixed。\n"
-            "4. 只有明确问主题/情感分布统计（“主要在讨论什么”“关注哪些方面”“情绪如何”“口碑分布”）\n"
-            "   才用 topic（走主题与情感统计，不是逐条引文）；\n"
-            "   问“更新后哪些方面的负面反馈增加了/变化”用 topic_change；\n"
+            "4. 问主题/情感分布统计（“主要在讨论什么”“关注哪些方面”“情绪如何”“口碑分布”）用 topic；\n"
+            "   问“哪些方面的负面反馈增加/减少/变化了”用 topic_change（减少、下降也算）；\n"
             "   「这次更新主要改动了哪些方面？」是 announcement，\n"
-            "   「玩家讨论姜岛的原话有哪些？」是 review，都不是 topic。\n"
+            "   「玩家讨论姜岛的原话有哪些？」是 review，\n"
+            "   「官方公告原文是什么？」是 announcement，都不是 topic。\n"
             "5. 天气、退款、客服、硬件、健康、考试等超出数据范围，用 outside；\n"
             "   游戏内作弊/外挂/封号讨论仍属于玩家评价，用 review，不要判 outside。\n"
             "6. 不要编造 item_id；不确定就留空数组。\n"
@@ -239,31 +287,35 @@ class Router:
                          ranking_direction=direction, source="rules", confidence=0.6)
 
         exact_quote = bool(EXACT_QUOTE_RE.search(q))
-        metric_explicit = bool(METRIC_EXPLICIT_RE.search(q))
-        if ask_why:
+        topic = topic_intent(q)
+        if topic:
+            # main 的顺序：主题 / 主题变化优先，topic_change 固定前后两段
+            intent = topic
+            if topic == "topic_change":
+                phases = ["before", "after"]
+        elif ask_why:
             intent = "why"
-        elif exact_quote:
-            # 「讨论…的原话」仍是逐条引文，不是主题统计
-            intent = "review"
-        elif TOPIC_CHANGE_RE.search(q) and not metric_explicit:
-            intent = "topic_change"
-        elif TOPIC_STRONG_RE.search(q) and not metric and not announce:
-            intent = "topic"
-        elif metric and (review or announce):
+        elif metric and (review or announce or exact_quote):
+            # 「更新后推荐率是多少？请给出玩家原话。」→ mixed，推荐率不能丢
             intent = "mixed"
         elif metric:
             intent = "metric"
         elif announce:
+            # 「官方公告原文是什么？」→ announcement，不能被 EXACT_QUOTE 抢成 review
             intent = "announcement"
-        elif review:
+        elif review or exact_quote:
             intent = "review"
         else:
             intent = "review"
 
         lang = language if language in ("all", "chinese", "en") else None
         if lang is None:
-            if re.search(r"中文|汉语|简中|繁中", q):
+            chinese = bool(re.search(r"中文|汉语|简中|繁中", q))
+            english = bool(re.search(r"英文|英语", q, re.I))
+            if topic and (re.search(r"中英文|中英两", q) or (chinese and english)):
+                lang = "all"
+            elif chinese:
                 lang = "chinese"
-            elif re.search(r"英文|英语", q, re.I):
+            elif english:
                 lang = "en"
         return Route(intent=intent, phases=phases, language=lang, source="rules", confidence=0.4)

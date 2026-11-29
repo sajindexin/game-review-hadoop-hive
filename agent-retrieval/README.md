@@ -203,11 +203,29 @@ $env:GRA_LLM_BASE_URL="https://api.deepseek.com/v1"  # 可选，OpenAI 兼容即
 | 评测原文查询 | `review` | 「玩家讨论姜岛的原话有哪些？」走 469 条已复核引文 / 6.2 万条窗口样本 |
 | 指标 / 混合 / 归因 / 排行 | `metric` / `mixed` / `why` / `ranking` | 原有行为全部保留 |
 | 主题分布 | `topic` | 按 `window_bucket` 阶段 + 中英语言筛选，返回结构化 `topic_stats` |
-| 主题变化 | `topic_change` | 「更新后哪些方面的负面反馈增加了？」对比 `pre_14d` / `post_14d` |
-| 结构化返回 | — | 顶层 `topic_stats` + `citations[].type="topic"`，Web 适配层 `adapt_agent_response()` 转成 `topic_stats` / `topic_citations` |
+| 主题变化 | `topic_change` | 「增加 / 减少 / 变化」都算前后对比，`phases=["before","after"]`，`topic_windows` 按所选语种统计 |
+| 结构化返回 | — | 顶层 `topic_stats`（含 `method` / `languages` / `phases` / `rows`）+ `citations[].type="topic"`，Web 适配层 `adapt_agent_response()` 转成 `topic_stats` / `topic_citations` |
 
-`data_hive/nlp.json` 新增的 `by_window`、`topics.{chinese,en}`、`topic_windows` 都是增量字段；
-旧的 `data/` 基线（没有 `nlp.json`）仍能启动，主题问答返回带说明的空态而不会报错。
+### 主题统计产物与 main 入口统一（第二轮复审修复）
+
+main 的 `KnowledgeBase.topic_stats` 与 `_answer_topics` 读的是 **`topic_stats.json`**
+（`{"method", "sources", "rows": [{"patch_id","language","phase","aspect","name","sentiment","count"}]}`），
+而早期 Hive 构建只产 `nlp.json`，合并后主题问答会返回 `unsupported`。现在构建流程
+**同时产出两份**：
+
+| 产物 | 消费者 | 说明 |
+|---|---|---|
+| `nlp.json` | 本模块 `NlpInsights` | `by_window` 条目情感、`topics.{chinese,en}` 全量主题、`topic_windows` 版本窗口主题 |
+| `topic_stats.json` | main 的 `KnowledgeBase.topic_stats` / `_answer_topics` | 同一份 `topic_windows` 转成 main 的行式格式，`phase=before/release/after`、`language=chinese/en` |
+
+`KnowledgeBase` 两边都读：有 `topic_stats.json` 就填 `self.topic_stats`；只有它、没有
+`nlp.json` 时反解出 `topic_windows`，让本地 `data/` 与 Hive `data_hive/` 都能跑主题问答。
+`src/router.py` 也吸收了 main 的 `topic_intent()` 规则，并加了不依赖 LLM 的 `_guard()`
+兜底，保证「推荐率 + 原话 → mixed」「官方公告原文 → announcement」「负面反馈减少 → topic_change」。
+
+主题变化走 `topic_windows`（中英分表），**不再用条目情感明细**：后者没有语种列，
+1,585/1,593 条是中文证据，只作为单独标注的参考，不参与按语种的前后对比，也不冒充英文统计。
+旧 `data/` 基线（两份都没有）仍可启动，主题问答返回带说明的空态而不是报错。
 完整字段见 [`docs/API.md`](docs/API.md)「主题 / 情感类问题」一节。
 
 ## 和 Web 端联调

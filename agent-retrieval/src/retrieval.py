@@ -11,7 +11,7 @@ import pandas as pd
 from .bm25 import BM25Index
 from .catalog import Catalog
 from .dense import load_vectors
-from .nlp import NlpInsights
+from .nlp import NlpInsights, topic_windows_from_topic_stats
 from .tokenize import tokenize
 
 PHASE_LABEL = {"before": "更新前 14 天", "release": "发布当天", "after": "更新后 14 天"}
@@ -44,7 +44,20 @@ class KnowledgeBase:
         self.bm25 = BM25Index.load(self.dir / "bm25.pkl")
         self.vectors, self.encoder_meta = load_vectors(self.dir / "dense.npz")
         self.meta = json.loads((self.dir / "meta.json").read_text("utf-8"))
+        # main 的主题问答入口读 topic_stats.json（self.topic_stats）；Hive 构建流程
+        # 现在也产出同格式文件，合并后两边入口都能用。没有 nlp.json 时从它反解出
+        # topic_windows，保证只有 main 产物的 data/ 目录也能走主题问答。
+        topic_path = self.dir / "topic_stats.json"
+        self.topic_stats = (json.loads(topic_path.read_text("utf-8"))
+                            if topic_path.exists() else {})
         self.nlp = NlpInsights.load(self.dir / "nlp.json")
+        if not self.nlp.available and self.topic_stats.get("rows"):
+            self.nlp = NlpInsights({
+                "meta": {"has_window_buckets": True, "source": "topic_stats.json",
+                         "topic_rows_by_language": {lang: 0 for lang in ("chinese", "en")}},
+                "items": {}, "topics": {},
+                "topic_windows": topic_windows_from_topic_stats(self.topic_stats),
+            })
         self._patch_cache: dict[str, np.ndarray] = {}
         self._patch_items = {p["patch_id"]: p.get("items", []) for p in self.catalog.patches}
         self._texts = self.docs["text"].fillna("").astype(str).to_numpy()

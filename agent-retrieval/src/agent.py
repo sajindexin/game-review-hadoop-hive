@@ -554,20 +554,28 @@ class Agent:
         topic_scope = ("patch_window" if (nlp is not None and nlp.topic_windows)
                        else "game_full_timeline")
         topic_scope_label = "该版本窗口内" if topic_scope == "patch_window" else "该游戏全时间线"
+        # main 的 topic_stats 契约：method / languages / phases / rows；
+        # 这里保留本模块更细的口径字段，但补齐这三个字段供 Web 前端复用。
+        langs = (["chinese", "en"] if scope["language"] == "all"
+                 else [scope["language"]])
         stats: dict[str, Any] = {
             "method": "hive_nlp", "intent": intent,
             "patch_id": patch["patch_id"], "appid": str(appid or patch["appid"]),
             "language": scope["language"], "language_label": scope["language_label"],
-            "phases": list(phases or []),
+            "languages": langs,
+            "phases": list(phases or scope["phases"]),
             "window_buckets": scope["window_buckets"],
             "window_labels": scope["window_labels"],
             "include_out_of_window": scope["include_out_of_window"],
+            # 条目情感明细没有语种列，不能按所选语种过滤；单独声明其真实范围
             "item_scope": "patch_window_bucket",
+            "item_language_scope": "chinese_only_no_language_column",
             "topic_scope": topic_scope, "topic_scope_label": topic_scope_label,
             "rows": [], "items": [],
             "notes": [
+                "主题变化来自 topic_windows（中文 / 英文主题明细按版本窗口聚合），按所选语种统计",
                 "条目情感来自 gr_nlp_item_sentiment_detail 的 window_bucket，按所选阶段统计，默认排除窗口外",
-                "条目情感明细以中文证据为主（1,585/1,593 条），未提供条目级语种筛选",
+                "条目情感明细以中文证据为主（1,585/1,593 条），无语种列，不能按语种筛选，不参与主题变化统计",
                 "中文 / 英文主题明细是两套独立词表，按所选语言分别取数，不可混用",
             ],
         }
@@ -579,47 +587,61 @@ class Agent:
         game_appid = str(appid or patch["appid"])
         titles = {it["item_id"]: it["title"] for it in self.catalog.items_of(patch_id)}
         negative_focus = bool(re.search(r"差评|吐槽|负面|不满|抱怨", question))
+        # 「减少 / 下降」类问题按 delta 升序取，而不是默认只看增加最多的
+        decrease = bool(re.search(r"减少|下降|变少|降低", question))
         item_rows = nlp.patch_summary(patch_id, limit=4, phases=phases)
         topic_rows = nlp.game_topics(game_appid, limit=5,
                                      sentiment="negative" if negative_focus else None,
                                      language=language, patch_id=patch_id, phases=phases)
-        change_rows = nlp.aspect_change(patch_id, limit=6) if intent == "topic_change" else []
+        # 审查第二轮 #1：主题变化必须按所选语种走 topic_windows，不能用条目情感明细
+        change_rows = (nlp.aspect_change(patch_id, limit=6, language=language,
+                                         direction="decrease" if decrease else "increase")
+                       if intent == "topic_change" else [])
         # 整个版本的窗口外明细合计，不是「只列出前 4 项」的合计
         excluded = nlp.patch_out_of_window_rows(patch_id)
+        # 条目情感明细无语种维度，英文提问时不能把它标成「英文统计」
+        show_item_rows = scope["language"] != "en"
 
         stats["excluded_out_of_window_rows"] = excluded
         stats["item_rows_in_scope"] = sum(int(r["total"]) for r in item_rows)
         stats["topic_rows_in_scope"] = sum(int(r["count"]) for r in topic_rows)
-        stats["items"] = item_rows
+        stats["items"] = item_rows if show_item_rows else []
+        stats["items_hidden_reason"] = ("" if show_item_rows else
+                                        "条目情感明细仅有中文评测证据、无语种列，未纳入英文统计")
         if topic_scope == "game_full_timeline":
             stats["notes"].append("主题明细未编译版本窗口，当前按该游戏全时间线统计")
         if scope["language"] == "en" and not nlp.topics_by_lang.get("en"):
             stats["notes"].append("英文主题表不可用，未用中文表冒充英文结果")
         if scope["language"] == "all":
             stats["notes"].append("未指定语种，主题统计为中文 + 英文两套词表合计")
+        if change_rows and change_rows[0].get("source") == "item_sentiment_legacy":
+            stats["notes"].append("该索引没有版本窗口主题聚合，主题变化退回条目情感明细（仅中文证据，口径受限）")
 
         lang_txt = scope["language_label"]
         window_txt = "、".join(scope["window_labels"]) or "窗口内三段"
-        parts = [f"统计口径：{lang_txt}；{window_txt}；条目情感按版本窗口分桶"
+        parts = [f"统计口径：{lang_txt}；{window_txt}；主题按版本窗口聚合"
                  f"（已排除窗口外 {excluded} 条）；主题统计范围：{topic_scope_label}。"]
         numbers: list[dict] = []
-        if item_rows:
+        if item_rows and show_item_rows:
             listed = "；".join(
                 f"《{titles.get(r['item_id'], r['item_id'])}》{r['total']} 条（负面 {r['negative']}）"
                 for r in item_rows)
             total = sum(r["total"] for r in item_rows)
             negative = sum(r["negative"] for r in item_rows)
-            parts.append(f"{patch['patch_name']} 在该口径下有情感标注的改动 {len(item_rows)} 项，"
+            parts.append(f"条目情感明细（仅中文评测证据、未按语种过滤，不参与主题变化统计）："
+                         f"{patch['patch_name']} 有情感标注的改动 {len(item_rows)} 项，"
                          f"共 {total} 条，其中负面 {negative} 条：{listed}。")
             numbers.append({"label": "情感标注评测条数", "value": total, "display": f"{total:,}",
-                            "unit": "条", "sample": total, "language_group": scope["language"]})
+                            "unit": "条", "sample": total, "language_group": "chinese"})
         if change_rows:
             listed = "；".join(
                 f"{r['label']} 负面 {r['before_negative']} → {r['after_negative']} 条"
                 f"（{'增加' if r['delta_negative'] > 0 else '减少' if r['delta_negative'] < 0 else '持平'}"
                 f" {abs(r['delta_negative'])}）"
                 for r in change_rows[:4])
-            parts.append(f"更新前 / 更新后负面反馈变化（按条目情感 window_bucket 对比）：{listed}。")
+            src_txt = ("主题明细按版本窗口聚合" if change_rows[0].get("source") == "topic_windows"
+                       else "旧产物回退：条目情感明细（仅中文证据）")
+            parts.append(f"{lang_txt}更新前 / 更新后负面反馈变化（{src_txt}）：{listed}。")
             stats["rows"] = change_rows
         if topic_rows:
             label = "负面讨论最多" if negative_focus else "讨论最多"
@@ -632,10 +654,13 @@ class Agent:
                             "language_group": scope["language"]})
             if not change_rows:
                 stats["rows"] = topic_rows
-        if not item_rows and not topic_rows and not change_rows:
+        if not (item_rows and show_item_rows) and not topic_rows and not change_rows:
             stats["notes"].append("所选阶段 / 语言下没有可用的 NLP 统计")
             parts.append("该口径下暂无可用的主题与情感统计，请换一个更新阶段或语种再试。")
 
+        if item_rows and not show_item_rows:
+            parts.append("条目情感明细仅有中文评测证据、无语种列，已按实际统计范围单独说明，"
+                         "不纳入本次英文主题统计。")
         table = ("gr_nlp_topic_detail_en" if scope["language"] == "en"
                  else "gr_nlp_topic_detail_zh / gr_nlp_topic_detail_en")
         citation = {

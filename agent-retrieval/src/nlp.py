@@ -468,10 +468,26 @@ class NlpInsights:
             })
         return rows
 
-    def aspect_change(self, patch_id: str, limit: int = 6) -> list[dict]:
-        """主题变化问答：对比更新前 / 更新后各主题方面的负面反馈条数。"""
-        before = self._aspect_counts(patch_id, ["pre_14d"])
-        after = self._aspect_counts(patch_id, ["post_14d"])
+    def aspect_change(self, patch_id: str, limit: int = 6,
+                      language: str | None = None,
+                      direction: str = "increase") -> list[dict]:
+        """主题变化问答：按选定语种，用 ``topic_windows`` 对比更新前 / 更新后的负面标签数。
+
+        审查第二轮意见 #1：之前用条目情感明细（``items``）统计变化，而那张表没有语种列，
+        导致中文 / 英文提问都拿到同一份「内容/玩法 0→1」。主题明细才是按中英分表的，
+        所以这里必须走 ``topic_windows`` 且按 ``language`` 取数。
+        ``direction`` 支持「减少 / 下降」类提问（按 delta 升序而不是降序）。
+        """
+        lang = normalize_language(language)
+        langs = LANGUAGES if lang == "all" else (lang,)
+        legacy = not self.topic_windows
+        if legacy:
+            # 旧产物 / 本地 data/ 没有版本窗口主题：退回条目情感，但如实标注统计范围
+            before = self._aspect_counts_from_items(patch_id, ["pre_14d"])
+            after = self._aspect_counts_from_items(patch_id, ["post_14d"])
+        else:
+            before = self._window_aspect_counts(patch_id, ("pre_14d",), langs)
+            after = self._window_aspect_counts(patch_id, ("post_14d",), langs)
         rows = []
         for aspect in set(before) | set(after):
             b, a = before.get(aspect, {}), after.get(aspect, {})
@@ -485,11 +501,31 @@ class NlpInsights:
                 "delta_negative": a_neg - b_neg,
                 "before_negative_share": round(b_neg / (b_total or 1), 4),
                 "after_negative_share": round(a_neg / (a_total or 1), 4),
+                "language": "unspecified" if legacy else lang,
+                "source": "item_sentiment_legacy" if legacy else "topic_windows",
             })
-        rows.sort(key=lambda r: (r["delta_negative"], r["after_negative"]), reverse=True)
+        if direction == "decrease":
+            rows.sort(key=lambda r: (r["delta_negative"], -r["after_negative"]))
+        else:
+            rows.sort(key=lambda r: (r["delta_negative"], r["after_negative"]), reverse=True)
         return rows[:limit]
 
-    def _aspect_counts(self, patch_id: str, buckets: list[str]) -> dict[str, dict]:
+    def _window_aspect_counts(self, patch_id: str, buckets: tuple[str, ...],
+                              langs: tuple[str, ...]) -> dict[str, dict]:
+        """按语种累加版本窗口主题明细（topic_windows[lang][patch][bucket][aspect]）。"""
+        out: dict[str, dict] = {}
+        for one in langs:
+            per_bucket = (self.topic_windows.get(one) or {}).get(patch_id) or {}
+            for bucket in buckets:
+                for aspect, value in (per_bucket.get(bucket) or {}).items():
+                    entry = out.setdefault(aspect, {
+                        "label": value.get("name_zh") or ASPECT_LABEL.get(aspect, aspect),
+                        "positive": 0, "neutral": 0, "negative": 0, "total": 0})
+                    _merge_finished(entry, value)
+        return out
+
+    def _aspect_counts_from_items(self, patch_id: str, buckets: list[str]) -> dict[str, dict]:
+        """旧产物回退：条目情感明细没有语种列，仅用于兼容，不作为按语种统计口径。"""
         out: dict[str, dict] = {}
         for data in self.patch_items(patch_id).values():
             by_window = data.get("by_window") or {}
@@ -514,3 +550,111 @@ class NlpInsights:
             "window_labels": [WINDOW_LABEL[b] for b in buckets],
             "include_out_of_window": "out_of_window" in buckets,
         }
+
+
+# main 的 topic_stats.json 契约（src/retrieval.py::KnowledgeBase.topic_stats /
+# src/agent.py::_answer_topics）：rows 是「patch_id + language + phase +
+# aspect + name + sentiment + count」的扁平明细，language 为 chinese / en，
+# phase 为 before / release / after。Hive 构建流程把这个格式一并产出，
+# 这样 main 的问答入口拿到 data_hive/ 也能直接工作，不会报 unsupported。
+MAIN_PHASES = ("before", "release", "after")
+MAIN_PHASE_TO_BUCKET = {"before": "pre_14d", "release": "release_day", "after": "post_14d"}
+BUCKET_TO_MAIN_PHASE = {v: k for k, v in MAIN_PHASE_TO_BUCKET.items()}
+
+
+def build_topic_stats(topic_windows: dict, source: dict | None = None) -> dict:
+    """把 ``topic_windows`` 转成 main 兼容的 ``topic_stats.json``。
+
+    审查第二轮意见 #3：main 的主题问答入口读 ``topic_stats.json``，而 Hive
+    构建只产 ``nlp.json``，合并后主题问答会返回 unsupported。这里把同一份
+    按语种 / 版本窗口聚合的结果同时发布成 main 的行式格式。
+    """
+    rows: list[dict] = []
+    langs_seen: set[str] = set()
+    for lang in LANGUAGES:
+        per_patch = topic_windows.get(lang) or {}
+        if not per_patch:
+            continue
+        langs_seen.add(lang)
+        for patch_id, per_bucket in per_patch.items():
+            for bucket, aspects in per_bucket.items():
+                phase = BUCKET_TO_MAIN_PHASE.get(bucket)
+                if phase is None:  # 窗口外明细不进 main 的前后对比口径
+                    continue
+                for aspect, value in aspects.items():
+                    name = value.get("name_zh") or ASPECT_LABEL.get(aspect, aspect)
+                    for sentiment in SENTIMENTS:
+                        count = int(value.get(sentiment) or 0)
+                        if count <= 0:
+                            continue
+                        rows.append({
+                            "patch_id": patch_id, "language": lang, "phase": phase,
+                            "aspect": aspect, "name": name,
+                            "sentiment": sentiment, "count": count,
+                        })
+    rows.sort(key=lambda r: (r["patch_id"], r["language"],
+                             MAIN_PHASES.index(r["phase"]), r["aspect"], r["sentiment"]))
+    sources = {lang: (f"Hive NLP 主题明细（{lang}）："
+                      + ("gr_nlp_topic_detail_zh" if lang == "chinese"
+                         else "gr_nlp_topic_detail_en"))
+               for lang in langs_seen}
+    return {
+        "method": "hive_window",
+        "sources": sources,
+        "rows": rows,
+        "meta": {
+            "source": source or {},
+            "languages": sorted(langs_seen),
+            "phases": list(MAIN_PHASES),
+            "row_count": len(rows),
+            "scope_notes": [
+                "按 created_date 归入版本窗口，中文 / 英文为两套独立词表",
+                "phase=before/release/after 对应更新前 14 天 / 发布当天 / 更新后 14 天",
+                "窗口外明细不纳入前后对比",
+            ],
+        },
+    }
+
+
+def topic_windows_from_topic_stats(payload: dict) -> dict:
+    """把 main 的 ``topic_stats.json`` 反解成本模块的 ``topic_windows``。
+
+    用于 ``data/`` 这类只有 main 产物、没有 ``nlp.json`` 的目录，
+    让本地索引也能走同一套主题问答。
+    """
+    raw: dict[str, dict[str, dict[str, dict[str, dict]]]] = {}
+    for row in payload.get("rows") or []:
+        lang = normalize_language(row.get("language"))
+        if lang not in LANGUAGES:
+            continue
+        bucket = MAIN_PHASE_TO_BUCKET.get(str(row.get("phase") or ""))
+        if bucket is None:
+            continue
+        patch_id = str(row.get("patch_id") or "").strip()
+        aspect = str(row.get("aspect") or "other").strip() or "other"
+        sentiment = str(row.get("sentiment") or "neutral").lower()
+        try:
+            count = int(row.get("count") or 0)
+        except (TypeError, ValueError):
+            count = 0
+        if not patch_id or count <= 0:
+            continue
+        entry = (raw.setdefault(lang, {}).setdefault(patch_id, {})
+                 .setdefault(bucket, {}).setdefault(aspect,
+                                                    {"name_zh": row.get("name")
+                                                     or ASPECT_LABEL.get(aspect, aspect),
+                                                     **_bucket()}))
+        entry["name_zh"] = aspect_label(aspect, row.get("name") or entry.get("name_zh"))
+        _merge(entry, sentiment, count)
+    return {
+        lang: {
+            patch_id: {
+                bucket: {aspect: {"name_zh": v.get("name_zh") or ASPECT_LABEL.get(aspect, aspect),
+                                  **_finish(v)}
+                         for aspect, v in aspects.items()}
+                for bucket, aspects in per_bucket.items()
+            }
+            for patch_id, per_bucket in per_patch.items()
+        }
+        for lang, per_patch in raw.items()
+    }

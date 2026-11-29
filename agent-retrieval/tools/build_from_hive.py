@@ -29,7 +29,9 @@ from src.hive_repo import (  # noqa: E402
     EXPECTED_ROWS, as_str, global_synonym_groups, normalize_corpus, normalize_items,
     normalize_lexicon_items, normalize_metrics, normalize_patches, normalize_verified, open_repo,
 )
-from src.nlp import build_payload as build_nlp_payload, compile_topic_windows  # noqa: E402
+from src.nlp import (  # noqa: E402
+    build_payload as build_nlp_payload, build_topic_stats, compile_topic_windows,
+)
 from src.tokenize import tokenize  # noqa: E402
 from tools.build_knowledge import build_catalog  # noqa: E402
 
@@ -165,6 +167,11 @@ def build(out: Path, source: str | None, delivery_dir: str | None, data_version:
     if nlp_warnings:
         nlp_payload["meta"]["warnings"] = nlp_warnings
     (out / "nlp.json").write_text(json.dumps(nlp_payload, ensure_ascii=False), encoding="utf-8")
+    # main 的问答入口读 topic_stats.json；同一份 topic_windows 同时发布成该格式，
+    # 保证合并 main 后，用 Hive 索引查询主题问答不会返回 unsupported。
+    topic_stats = build_topic_stats(nlp_payload["topic_windows"], nlp_source)
+    (out / "topic_stats.json").write_text(
+        json.dumps(topic_stats, ensure_ascii=False), encoding="utf-8")
     nlp_items = sum(len(v) for v in nlp_payload["items"].values())
     nlp_topics = sum(len(aspects) for per_game in nlp_payload["topics"].values()
                      for aspects in per_game.values())
@@ -173,6 +180,8 @@ def build(out: Path, source: str | None, delivery_dir: str | None, data_version:
           f"{nlp_meta['games']} 款游戏 / {nlp_topics} 个主题（中英分表）", flush=True)
     print(f"  条目窗口分布：{nlp_meta['item_rows_by_window']}", flush=True)
     print(f"  主题行数：{nlp_meta['topic_rows_by_language']}", flush=True)
+    print(f"  topic_stats.json: {topic_stats['meta']['row_count']:,} 行 / "
+          f"语种 {topic_stats['meta']['languages']}", flush=True)
 
     by_phase = Counter(corpus["phase"].tolist())
     by_language = Counter(corpus["language_std"].tolist()).most_common(8)
