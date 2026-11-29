@@ -156,6 +156,42 @@ class TopicApiTests(unittest.TestCase):
         self.assertIsNone(payload["appid"])
         self.assertNotIn("appid = %s", hive.query.call_args[0][0])
 
+    def test_slice_filters_add_patch_and_phase(self):
+        hive = Mock()
+        hive.query.return_value = []
+        with patch.object(routes, "get_hive", return_value=hive):
+            status, payload = self.request(
+                "/api/nlp/topics/trend?appid=413150&patch_id=sdv_20240319_16&phase=post_14d")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["patch_id"], "sdv_20240319_16")
+        self.assertEqual(payload["phase"], "post_14d")
+        sql = hive.query.call_args[0][0]
+        self.assertIn("patch_id = %s", sql)
+        self.assertIn("window_bucket = %s", sql)
+
+    def test_slice_filters_invalid_values(self):
+        hive = Mock()
+        hive.query.return_value = []
+        cases = (
+            "/api/nlp/topics/trend?appid=413150&phase=bogus",
+            "/api/nlp/topics/trend?appid=413150&patch_id=%E5%A7%9C%E5%B2%9B",
+            "/api/nlp/reviews?appid=413150&phase=after",
+        )
+        for path in cases:
+            with self.subTest(path=path), patch.object(routes, "get_hive", return_value=hive):
+                self.assertEqual(self.request(path)[0], 400)
+
+    def test_reviews_slice_filter(self):
+        hive = Mock()
+        hive.query.return_value = []
+        with patch.object(routes, "get_hive", return_value=hive):
+            status, payload = self.request(
+                "/api/nlp/reviews?appid=413150&lang=zh&phase=release_day&limit=5")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["phase"], "release_day")
+        sql = hive.query.call_args[0][0]
+        self.assertIn("window_bucket = %s", sql)
+
     def test_feedback_detail_and_list(self):
         hive = Mock()
         # 详情：字典校验归属 → patch_items 版本目录 → 窗口命中统计 → 情感统计（同 appid+item_id 范围）

@@ -13,6 +13,8 @@ Parquet 入库脚本见 nlp-topic-sentiment/data/result/IMPORT_GUIDE.md）。
 契约要点：
   - appid 为可选过滤条件：省略时聚合全部游戏（与第一部分 /api/versions 一致）；
   - trend 的 days 表示「返回最近 days 个有评论数据的天」，SQL 先按日聚合成每日一行再 LIMIT；
+  - trend / reviews 支持 patch_id + phase（pre_14d/release_day/post_14d/out_of_window）
+    版本与更新阶段切片，依赖 v3 表（含 patch_id/window_bucket 列，重导后生效）；
   - feedback 以 nlp_topic.item_dict 为基础：列表给全部官方条目补零，
     详情先校验条目归属（appid 与 item_id 不匹配 404），三项统计同范围；
     版本窗口以 hadoop_delivery.patch_items 目录为基础，
@@ -40,6 +42,8 @@ ASPECTS = (
     "story", "controls", "monetization", "cheating", "audio", "community",
 )
 SENTIMENTS = ("positive", "negative", "neutral")
+PHASES = ("pre_14d", "release_day", "post_14d", "out_of_window")
+PATCH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]{0,95}")
 ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}")
 DATABASE = "nlp_topic"
 VERSION_DATABASE = "hadoop_delivery"  # 官方版本改动目录（第三部分）
@@ -47,9 +51,9 @@ CACHE_TTL = 60
 QUERY_KEYS = {
     "distribution": {"lang"},
     "summary": {"appid", "lang"},
-    "trend": {"appid", "aspect", "lang", "days"},
+    "trend": {"appid", "aspect", "lang", "days", "patch_id", "phase"},
     "feedback": {"appid", "item_id"},
-    "reviews": {"appid", "aspect", "sentiment", "lang", "limit", "offset"},
+    "reviews": {"appid", "aspect", "sentiment", "lang", "limit", "offset", "patch_id", "phase"},
 }
 # 中文主表 / 英文 _en 表；表名由 lang 参数选择，不接受自由拼接
 _DETAIL_TABLES = {"zh": "topic_sentiment_detail", "en": "topic_sentiment_detail_en"}
@@ -90,6 +94,27 @@ def _json_value(value):
     if isinstance(value, Decimal):
         return int(value) if value == value.to_integral_value() else float(value)
     return value
+
+
+def _slice_filters(params: dict[str, str], filters: list, sql_params: list) -> tuple[str, str]:
+    """版本/更新阶段切片（v3 表新增的 patch_id / window_bucket 列）。
+
+    返回 (patch_id, phase) 供 payload 回显；窗口外评论 patch_id 为空串，
+    phase=out_of_window 可单独使用（不带 patch_id 表示全表窗口外）。
+    """
+    patch_id = params.get("patch_id")
+    if patch_id is not None:
+        if not PATCH_ID.fullmatch(patch_id):
+            raise ApiError(400, "invalid_request", "patch_id 格式不正确")
+        filters.append("patch_id = %s")
+        sql_params.append(patch_id)
+    phase = params.get("phase")
+    if phase is not None:
+        if phase not in PHASES:
+            raise ApiError(400, "invalid_request", f"phase 应为 {' / '.join(PHASES)} 之一")
+        filters.append("window_bucket = %s")
+        sql_params.append(phase)
+    return patch_id, phase
 
 
 class TopicAPI:
@@ -186,6 +211,7 @@ class TopicAPI:
         if aspect is not None:
             filters.append("aspect = %s")
             sql_params.append(aspect)
+        patch_id, phase = _slice_filters(params, filters, sql_params)
         where = f"WHERE {' AND '.join(filters)}" if filters else ""
         # 先聚合成每日一行（正/负/中三列），再 LIMIT 天数：
         # 直接对 GROUP BY created_date, sentiment 的结果 LIMIT 会截断分组行，
@@ -207,6 +233,7 @@ class TopicAPI:
         ]
         return {
             "source": "hive", "lang": lang, "appid": appid, "aspect": aspect,
+            "patch_id": patch_id, "phase": phase,
             "days": days, "covered_days": len(trend),
             "first_date": trend[0]["date"] if trend else None,
             "last_date": trend[-1]["date"] if trend else None,
@@ -340,6 +367,7 @@ class TopicAPI:
         if sentiment is not None:
             filters.append("sentiment = %s")
             sql_params.append(sentiment)
+        patch_id, phase = _slice_filters(params, filters, sql_params)
         where = f"WHERE {' AND '.join(filters)}" if filters else ""
         # aspect 作为置信度并列时的次级排序键，保证同分不同主题的稳定顺序
         sql_params.extend((limit, offset))
@@ -351,6 +379,7 @@ class TopicAPI:
         )
         return {
             "source": "hive", "lang": lang, "appid": appid,
+            "patch_id": patch_id, "phase": phase,
             "filters": {"aspect": aspect, "sentiment": sentiment},
             "offset": offset, "limit": limit, "reviews": rows,
         }
