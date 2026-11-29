@@ -193,18 +193,18 @@ Base URL：`http://127.0.0.1:8000`（启动：`python -m src.cli serve --port 80
 {"question": "差评主要集中在哪些方面？", "patch_id": "steam_2358720_20241214"}
 ```
 
-返回 `answer` + `numbers`（情感标注条数、主题样本量）+ 一条 `type="nlp"` 的引用：
+返回 `answer` + `numbers`（情感标注条数、主题样本量）+ 一条 `type="topic"` 的引用：
 
 ```json
 "numbers": [{"label": "情感标注评测条数", "value": 20, "display": "20", "unit": "条", "sample": 20, "language_group": "all"}],
-"citations": [{"id": 1, "type": "nlp", "title": "玩家讨论主题与情感分布",
+"citations": [{"id": 1, "type": "topic", "title": "玩家讨论主题与情感分布",
                "detail": "按条目与主题聚合的 NLP 统计（不是逐条引文）",
                "source": "Hive NLP 主题/情感分析（game_review_upload.gr_nlp_*）",
                "url": "https://steamcommunity.com/games/2358720/announcements/detail/...", "snippet": ""}],
 "evidence_status": "none"
 ```
 
-前端注意：`type="nlp"` 是**统计**不是原文，别按 `review` 渲染成“玩家原话”；
+前端注意：`type="topic"` 是**统计**不是原文，别按 `review` 渲染成“玩家原话”；
 它没有 `review_id`，`links.stats` 仍可跳版本页。数据来自 `data_hive/nlp.json`
 （条目情感 16 个版本 / 30 项，主题 12 款游戏 / 132 个方面）；`data/` 没有这个文件时，
 该类问题会返回空态而不是报错。
@@ -225,7 +225,7 @@ Base URL：`http://127.0.0.1:8000`（启动：`python -m src.cli serve --port 80
 | `metric` | 指标表出处；`url` 为空，用 `links.stats` 跳“查看统计” | 指标卡片 |
 | `announcement` | 官方改动条目，`url` 为官方公告链接 | “查看公告” |
 | `review` | 玩家原话，`url` 为 Steam 评测永久链接 | “查看原文” |
-| `nlp` | 玩家讨论主题 / 情感分布（Hive NLP 聚合），`url` 为官方公告链接 | “主题统计”卡片，**不要**当逐条引文渲染 |
+| `topic` | 玩家讨论主题 / 情感分布（Hive NLP 聚合），`url` 为官方公告链接 | “主题统计”卡片，**不要**当逐条引文渲染 |
 
 `links.evidence` 是第一个条目的原文入口（兼容旧版）；一个问题提到多个改动时，
 额外返回 `links.evidence_items`，每个条目一个入口：

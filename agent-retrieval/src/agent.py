@@ -570,7 +570,7 @@ class Agent:
                             "language_group": "all"})
 
         citation = {
-            "id": cite, "type": "nlp", "title": "玩家讨论主题与情感分布",
+            "id": cite, "type": "topic", "title": "玩家讨论主题与情感分布",
             "detail": "按条目与主题聚合的 NLP 统计（不是逐条引文）",
             "source": "Hive NLP 主题/情感分析（game_review_upload.gr_nlp_*）",
             "url": patch.get("source_url", ""), "snippet": "",
