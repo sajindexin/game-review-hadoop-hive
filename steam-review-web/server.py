@@ -33,6 +33,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from backend import dataset
+from backend.admin import Admin
 from backend.routes import api_error, configure_home_source, dispatch_get, home_etag
 
 ROOT = Path(__file__).resolve().parent
@@ -44,6 +45,7 @@ STATIC_ROOT = SITE
 
 # 由 --agent-base 指定；为 None 时走本地规则引擎
 AGENT_BASE: str | None = None
+ADMIN = Admin()
 
 
 # ---------------------------------------------------------------- Agent 适配层
@@ -540,6 +542,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         request = urlparse(self.path)
+        if request.path.startswith("/api/admin/"):
+            return ADMIN.serve(self)
         if request.path != "/api" and not request.path.startswith("/api/"):
             return super().do_GET()
 
@@ -580,6 +584,8 @@ class Handler(SimpleHTTPRequestHandler):
         self._send_json(200, payload, etag=etag)
 
     def do_POST(self):
+        if urlparse(self.path).path.startswith("/api/admin/"):
+            return ADMIN.serve(self)
         if urlparse(self.path).path != "/api/ask":
             self.send_error(404)
             return
@@ -618,7 +624,19 @@ class Handler(SimpleHTTPRequestHandler):
 
         self._send_json(200, result)
 
+    def do_PUT(self):
+        if urlparse(self.path).path.startswith("/api/admin/"):
+            return ADMIN.serve(self)
+        self.send_error(404)
+
+    def do_DELETE(self):
+        if urlparse(self.path).path.startswith("/api/admin/"):
+            return ADMIN.serve(self)
+        self.send_error(404)
+
     def end_headers(self):
+        if urlparse(self.path).path.startswith("/api/admin/"):
+            return super().end_headers()
         # 允许 file:// 页面直接调接口时跨域
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
@@ -631,12 +649,13 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def main():
-    global AGENT_BASE, STATIC_ROOT
+    global AGENT_BASE, STATIC_ROOT, ADMIN
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--bind", default="127.0.0.1", help="HTTP 监听地址；容器部署可设为 0.0.0.0")
     ap.add_argument(
         "--agent-base",
-        default="",
+        default=os.getenv("AGENT_BASE", ""),
         help="检索 Agent 地址，如 http://127.0.0.1:8000；留空则用本地规则引擎",
     )
     ap.add_argument(
@@ -646,6 +665,7 @@ def main():
         help="首页数据源：auto 先查 Hive 失败回退静态包（默认）；hive 只查 Hive；static 只读打包数据",
     )
     args = ap.parse_args()
+    ADMIN = Admin.from_env()
     AGENT_BASE = (args.agent_base or "").strip() or None
     dataset.configure(DATA)
     configure_home_source(args.data_source)
@@ -656,7 +676,7 @@ def main():
         sys.exit(1)
 
     mimetypes.add_type("application/javascript", ".js")
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    srv = ThreadingHTTPServer((args.bind, args.port), Handler)
     idx = load_index()
     print(f"服务已启动： http://127.0.0.1:{args.port}/")
     print(f"前端：       Vue 3 构建产物（{SITE}）")
