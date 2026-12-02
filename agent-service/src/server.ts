@@ -11,12 +11,28 @@ const client = new DataClient()
 const active = new Set<string>()
 let configuringModel = false
 
-function errorMessage(error: unknown) {
-  let message = error instanceof Error ? error.message : String(error)
-  for (const key of [process.env.PI_WEB_MODEL_API_KEY, process.env.GRA_LLM_API_KEY, process.env.DEEPSEEK_API_KEY]) {
-    if (key) message = message.replaceAll(key, '[已隐藏]')
+function redactSecrets(text: string) {
+  for (const key of [process.env.PI_WEB_MODEL_API_KEY, process.env.GRA_LLM_API_KEY, process.env.DEEPSEEK_API_KEY, process.env.DATA_SERVICE_TOKEN]) {
+    if (key) text = text.replaceAll(key, '[已隐藏]')
   }
-  return message
+  return text
+}
+
+function errorMessage(error: unknown) {
+  return redactSecrets(error instanceof Error ? error.message : String(error))
+}
+
+function toolPreview(value: unknown, limit: number) {
+  const text = typeof value === 'string' ? redactSecrets(value) : JSON.stringify(value,
+    (_, item) => typeof item === 'string' ? redactSecrets(item) : item, 2)
+  if (text === undefined) return undefined
+  return { text: text.slice(0, limit), truncated: text.length > limit }
+}
+
+function toolResult(result: { details?: unknown; content?: { type: string; text?: string }[] }, isError: boolean) {
+  if (!isError && result?.details !== undefined) return result.details
+  const content = result?.content?.filter(item => item.type === 'text').map(item => item.text).join('\n')
+  return content || result?.details || result
 }
 
 function json(response: ServerResponse, status: number, payload: unknown) {
@@ -71,10 +87,18 @@ async function stream(request: IncomingMessage, response: ServerResponse) {
           if (event.assistantMessageEvent.type === 'text_delta') emit('text', { delta: event.assistantMessageEvent.delta })
           break
         case 'tool_execution_start':
-          emit('tool', { id: event.toolCallId, name: event.toolName, status: 'running' })
+          emit('tool', {
+            id: event.toolCallId, name: event.toolName, status: 'running',
+            parameters: toolPreview(event.toolName === 'query_hive' && typeof event.args?.sql === 'string'
+              ? event.args.sql : event.args, 32_000),
+          })
           break
         case 'tool_execution_end':
-          emit('tool', { id: event.toolCallId, name: event.toolName, status: event.isError ? 'error' : 'completed' })
+          emit('tool', {
+            id: event.toolCallId, name: event.toolName, status: event.isError ? 'error' : 'completed',
+            duration_ms: event.durationMs,
+            result: toolPreview(toolResult(event.result, event.isError), 20_000),
+          })
           break
       }
     })

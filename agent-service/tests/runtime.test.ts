@@ -24,16 +24,25 @@ test('real Pi SDK streams tools, stores session context and confirms a mutation 
   const sessionId = randomUUID()
   const artifactId = randomUUID()
   const operationId = randomUUID()
+  const dataToken = 'local-data-token-for-test'
+  const modelKey = 'local-model-key-for-test'
   const calls: string[] = []
   const modelCalls: { model: string; authorization?: string }[] = []
   let priorQuestionRestored = false
   const data = createServer(async (req, res) => {
     calls.push(req.url || '')
     res.setHeader('Content-Type', 'application/json')
-    if (req.url === '/hive/query') res.end(JSON.stringify({
-      artifact_id: artifactId, filename: 'query.csv', kind: 'dataset', row_count: 2,
-      preview: [{ appid: 730, n: 50 }, { appid: 4000, n: 40 }],
-    }))
+    if (req.url === '/hive/query') {
+      const { sql } = await readJson(req)
+      if (sql === 'SELECT mock_failure') {
+        res.statusCode = 400
+        res.end(JSON.stringify({ detail: `Mock query failed ${dataToken}` }))
+      } else res.end(JSON.stringify({
+        artifact_id: artifactId, filename: 'query.csv', kind: 'dataset', row_count: 2,
+        preview: [{ appid: 730, n: 50 }, { appid: 4000, n: 40 }],
+      }))
+    }
+    else if (req.url?.startsWith('/hdfs/read?')) res.end(JSON.stringify({ text: 'x'.repeat(21_000) }))
     else if (req.url === '/reports') res.end(JSON.stringify({ artifact_id: randomUUID(), filename: 'report.html', kind: 'report' }))
     else if (req.url === '/mutations/prepare') res.end(JSON.stringify({
       status: 'confirmation_required', operation_id: operationId, operation: await readJson(req),
@@ -67,6 +76,12 @@ test('real Pi SDK streams tools, stores session context and confirms a mutation 
       )
       name = 'prepare_hdfs_mutation'
       args = { action: 'mkdir', path: '/datasets/agent/test' }
+    } else if (userContent.includes('查询失败测试') && toolResults.length === 0) {
+      name = 'query_hive'
+      args = { sql: 'SELECT mock_failure' }
+    } else if (userContent.includes('读取长文件') && toolResults.length === 0) {
+      name = 'read_hdfs'
+      args = { path: '/datasets/agent/temporary/long.txt' }
     }
     const id = 'chatcmpl-test'
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -92,8 +107,8 @@ test('real Pi SDK streams tools, stores session context and confirms a mutation 
   process.env.AGENT_TEST_MODE = '1'
   process.env.AGENT_RUNTIME_DIR = root
   process.env.DATA_SERVICE_URL = dataUrl
-  process.env.DATA_SERVICE_TOKEN = 'test'
-  process.env.GRA_LLM_API_KEY = 'test'
+  process.env.DATA_SERVICE_TOKEN = dataToken
+  process.env.GRA_LLM_API_KEY = modelKey
   process.env.GRA_LLM_BASE_URL = modelUrl + '/v1'
   process.env.GRA_LLM_MODEL = 'test-model'
   const { server } = await import('../src/server.js')
@@ -115,6 +130,19 @@ test('real Pi SDK streams tools, stores session context and confirms a mutation 
     assert.ok(report.includes('generate_report'), report)
     assert.equal(calls.filter(call => call === '/hive/query').length, 1)
     assert.equal(calls.filter(call => call === '/reports').length, 1)
+    const toolEvents = (stream: string) => stream.split('\n\n')
+      .filter(frame => frame.startsWith('event: tool\n'))
+      .map(frame => JSON.parse(frame.split('\ndata: ')[1]))
+    const events = toolEvents(report)
+    const queryStart = events.find(event => event.name === 'query_hive' && event.status === 'running')
+    const queryEnd = events.find(event => event.id === queryStart.id && event.status === 'completed')
+    assert.equal(queryStart.parameters.text, 'SELECT appid, COUNT(*) AS n FROM game_reviews.reviews_v1 GROUP BY appid')
+    assert.equal(queryStart.parameters.truncated, false)
+    assert.equal(JSON.parse(queryEnd.result.text).row_count, 2)
+    assert.equal(JSON.parse(queryEnd.result.text).preview[0].appid, 730)
+    assert.ok(queryEnd.duration_ms >= 0)
+    const reportStart = events.find(event => event.name === 'generate_report' && event.status === 'running')
+    assert.equal(JSON.parse(reportStart.parameters.text).title, '统计报告')
     const pending = await prompt('创建目录')
     assert.ok(pending.includes('event: confirmation'), pending)
     assert.ok(priorQuestionRestored)
@@ -126,6 +154,13 @@ test('real Pi SDK streams tools, stores session context and confirms a mutation 
     assert.equal((await (await confirm()).json()).status, 'completed')
     assert.notEqual((await confirm()).status, 200)
     assert.equal(calls.filter(call => call.endsWith('/commit')).length, 1)
+    const failed = await prompt('查询失败测试')
+    const failedTool = toolEvents(failed).find(event => event.status === 'error')
+    assert.match(failedTool.result.text, /Mock query failed/)
+    assert.ok(!failedTool.result.text.includes(dataToken))
+    const long = toolEvents(await prompt('读取长文件')).find(event => event.name === 'read_hdfs' && event.status === 'completed')
+    assert.equal(long.result.truncated, true)
+    assert.equal(long.result.text.length, 20_000)
 
     const configUrl = base + '/api/agent/model-config'
     const startup = await (await fetch(configUrl)).json()

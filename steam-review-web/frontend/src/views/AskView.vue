@@ -5,6 +5,7 @@ import SubNav from '../components/SubNav.vue'
 import GameArtwork from '../components/GameArtwork.vue'
 import MarkdownMessage from '../components/MarkdownMessage.vue'
 import ModelSettings from '../components/ModelSettings.vue'
+import ToolCallDetails from '../components/ToolCallDetails.vue'
 import { confirmPiOperation, loadIndex, loadPiModelConfig, piArtifactUrl, piHealth, streamPiAgent } from '../api'
 
 const route = useRoute()
@@ -65,9 +66,11 @@ function persist() {
   try { sessionStorage.setItem(storageKey, JSON.stringify({ sessionId: sessionId.value, messages: messages.value })) } catch { /* storage quota */ }
 }
 
-async function scroll() {
+async function scroll(force = false) {
+  const body = chatBody.value
+  const follow = force || !body || body.scrollHeight - body.clientHeight - body.scrollTop < 80
   await nextTick()
-  if (chatBody.value) chatBody.value.scrollTop = chatBody.value.scrollHeight
+  if (follow && chatBody.value) chatBody.value.scrollTop = chatBody.value.scrollHeight
 }
 
 async function checkHealth() {
@@ -107,7 +110,7 @@ async function ask(question) {
   messages.value.push({ id: crypto.randomUUID(), role: 'bot', text: '', tools: [], artifacts: [], confirmations: [], status: '正在连接 Agent…' })
   const message = messages.value[messages.value.length - 1]
   controller = new AbortController()
-  scroll()
+  scroll(true)
   try {
     await streamPiAgent({
       session_id: sessionId.value, question: text,
@@ -134,6 +137,9 @@ async function ask(question) {
     message.error = error.name === 'AbortError' ? '用户已停止本次任务。' : error.message
   } finally {
     message.status = ''
+    for (const tool of message.tools) {
+      if (tool.status === 'running') tool.status = 'interrupted'
+    }
     busy.value = false
     streaming.value = false
     controller = null
@@ -163,7 +169,7 @@ async function decide(operation, approved) {
 onMounted(async () => {
   document.title = '数据分析 Agent · Steam 评测分析台'
   await Promise.all([checkHealth(), loadIndex().then(value => { index.value = value }).catch(() => {})])
-  scroll()
+  scroll(true)
   if (typeof route.query.q === 'string') ask(route.query.q)
 })
 
@@ -217,10 +223,7 @@ watch(() => route.query.patch, () => {
             <div class="who">{{ message.role === 'user' ? '你' : 'AI' }}</div>
             <div class="bubble">
               <div v-if="message.tools?.length" class="agent-tools">
-                <div v-for="tool in message.tools" :key="tool.id" class="agent-tool" :class="tool.status">
-                  <span>{{ tool.status === 'completed' ? '✓' : tool.status === 'error' ? '!' : '…' }}</span>
-                  {{ toolLabels[tool.name] || tool.name }}
-                </div>
+                <ToolCallDetails v-for="tool in message.tools" :key="tool.id" :tool="tool" :label="toolLabels[tool.name] || tool.name" />
               </div>
               <div v-if="message.status" class="muted">{{ message.status }}</div>
               <MarkdownMessage v-if="message.role === 'bot' && message.text" :text="message.text" />
@@ -284,10 +287,8 @@ watch(() => route.query.patch, () => {
 .agent-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
 .chat-panel, .msg .bubble { min-width: 0; }
 .msg.bot .bubble { flex: 1; }
-.agent-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.agent-tool { background: #142434; border: 1px solid #30465b; border-radius: 4px; padding: 3px 8px; font-size: 12px; }
-.agent-tool.completed span { color: #9ccc65; }
-.agent-tool.error span, .agent-error { color: #f0a28e; }
+.agent-tools { display: grid; gap: 6px; margin-bottom: 10px; }
+.agent-error { color: #f0a28e; }
 .agent-artifacts { display: grid; gap: 6px; margin-top: 12px; }
 .agent-artifact { display: flex; justify-content: space-between; gap: 12px; padding: 9px 12px; background: #122a40; border: 1px solid #305573; border-radius: 4px; color: #9fd2f6; text-decoration: none; }
 .agent-artifact span { font-size: 12px; align-self: center; }
