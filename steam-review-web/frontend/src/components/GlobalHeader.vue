@@ -17,6 +17,7 @@ const nav = [
 
 /* 版本页在旧实现里也高亮「商店」，保持一致的导航认知 */
 const activeKey = computed(() => {
+  if (route.name === 'admin') return ''
   if (route.name === 'nlp') return 'nlp'
   if (route.name === 'ask') return 'ask'
   if (route.name === 'reports') return 'reports'
@@ -32,7 +33,7 @@ function submitSearch() {
 </script>
 
 <template>
-  <header class="global-header">
+  <header class="global-header" :class="{ 'admin-header': route.name === 'admin' }">
     <div class="wrap gh-inner">
       <router-link class="gh-logo" to="/">
         <span class="mark"></span>STEAM<span

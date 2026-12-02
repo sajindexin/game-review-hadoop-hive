@@ -2,6 +2,37 @@
 
 从游戏目录选取版本，可查看更新前后的评测量和推荐率，按改动查阅已复核的玩家原文。Web 服务同时托管 Vue 页面与 API，版本详情和评测列表通过 HiveServer2 读取共享数据。
 
+## 管理员导入本地交付数据
+
+管理员直接打开 `/admin`。公开页面沿用原来的导航。管理员服务复用本项目的 `server.py`、Vue 路由和构建产物。
+
+在能访问组内 NameNode 和 DataNode 的 Web 后端主机安装 `pyarrow`。下面的 PowerShell 从当前终端读入密码。NameNode 地址采用组内 Hive 配置中的服务名，录制电脑另有可打开的 NameNode 网页地址时用 `HDFS_EXPLORER_URL` 指定。
+
+```powershell
+python -m pip install pyarrow
+$credential = Read-Host '管理员密码' -AsSecureString
+$env:STEAM_ADMIN_PASSWORD = [Net.NetworkCredential]::new('', $credential).Password
+$env:HDFS_WEB_URL = 'http://namenode:9870'
+$env:HDFS_NAMENODE_URL = 'http://namenode:9870'
+$env:HDFS_USER = 'hadoop'
+$env:HDFS_IMPORT_ROOT = '/datasets/agent/datasets/steam_review_imports'
+$env:HDFS_QUERY_RESULTS_ROOT = '/datasets/agent/query-results/steam_review_imports'
+$env:HIVE_HOST = 'hive.hujiayuan.com'
+$env:HIVE_PORT = '10000'
+$env:HIVE_USERNAME = 'hive'
+$env:HIVE_AUTH = 'NONE'
+python server.py --port 8077 --data-source hive
+```
+
+使用现有问答服务的部署，保留当前启动命令中的 `--agent-base`。可用 `HDFS_IMPORT_TMP` 指定服务端的临时磁盘，预留至少一份最大输入文件的空间。独立的管理员入口通过后端密码鉴权，凭据由运行环境提供。
+
+在组员主机的 Docker 网络内，WebHDFS 可以直接访问 Hadoop 返回的 DataNode 服务名。通过 Tailscale 运行后端时，组内发布的 HttpFS 网关是 `http://100.125.28.104:14000`，可设为 `HDFS_WEB_URL`。将 `HDFS_NAMENODE_URL` 和 `HDFS_EXPLORER_URL` 均设为 `http://100.125.28.104:9870`，用于查询节点、发布批次和打开原生目录。也可把 `HDFS_WEB_URL` 设为同一 NameNode，再将 `HDFS_DATANODE_URL` 设为已发布的 `http://100.125.28.104:9864` 进行原生文件传输。两种入口访问同一共享集群。录制电脑通过 Tailscale 直连这些组内地址。
+
+1. 选择完整的 `cleaned_reviews.parquet` 和本地 NLP 程序的结果文件。主题分布、主题情感明细、评论级汇总、改动条目明细及分布/窗口统计均沿用项目输出文件名。页面支持 CSV、CSV.GZ 和对应的 Parquet。
+2. 点击「导入到 HDFS」。服务端逐文件检查字段与记录数，写入独立批次，回读 DataNode 的文件并对比 SHA-256，再发布目录。HDFS 批次下包含 `reviews/`、各数据集独立的 `nlp/` 子目录及 `manifest.json`。
+3. 打开导入记录，点击「在 HDFS 中查看」核对 NameNode 原生目录。点击「查 Hive 并导出 JSON」，服务通过 HiveServer2 建立会话临时外表，按 `INPUT__FILE__NAME` 汇总行数。输入路径和记录数均核对通过后，结果保存到 `HDFS_QUERY_RESULTS_ROOT/<批次号>_hive-count.json`，包含实际输入文件、Hive 行数、SHA-256 和 SQL。点击回执中的链接可打开对应的 HDFS 目录。已有批次保存在 `checks/hive-count.json` 的结果也可以打开。
+4. 「删除批次」将数据目录与相应的查询结果分别移入各自的 `.trash/`。「恢复批次」将两者移回原路径。「永久删除」对已在回收站且经确认的演示批次执行。Hive 外部表按其 LOCATION 读取文件。
+
 ## 目录
 
 ```

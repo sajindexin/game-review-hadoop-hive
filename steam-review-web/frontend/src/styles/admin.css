@@ -1,0 +1,109 @@
+.admin-page { padding: 16px 0 52px; min-height: calc(100vh - 160px); }
+.admin-crumb { display: flex; align-items: center; gap: 8px; margin-bottom: 22px; color: #b4c5d3; }
+.admin-crumb span { color: #7292a6; }
+.admin-page h1, .admin-page h2, .admin-page h3, .admin-page p { margin: 0; }
+.admin-page h1 { color: var(--text-bright); font-size: clamp(26px, 3vw, 34px); line-height: 1.28; font-weight: 600; }
+.admin-page h2 { color: #f1f6fa; font-size: 19px; line-height: 1.4; font-weight: 600; }
+.admin-page h3 { color: #d9e7ef; font-size: 15px; line-height: 1.5; font-weight: 600; }
+.admin-page button, .admin-page input { font: inherit; }
+.admin-page button, .admin-page a.file-btn { cursor: pointer; }
+.admin-page button:disabled { opacity: .52; cursor: default; }
+.admin-page :is(button, a, input, summary):focus-visible { outline: 2px solid #9edcff; outline-offset: 3px; }
+.admin-page code { font: 12px/1.6 Consolas, "SFMono-Regular", monospace; overflow-wrap: anywhere; }
+.admin-title { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 24px; }
+.admin-title p, .login-body > p { margin-top: 7px; color: #c2d2de; font-size: 14px; }
+.admin-login { display: grid; grid-template-columns: minmax(270px,.93fr) 1.07fr; min-height: 330px;
+  border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); background: #172534; }
+.login-art { background: linear-gradient(110deg,rgba(10,27,46,.05),rgba(12,26,40,.38)),
+  url('/game-art/730/library_hero.jpg') 86% center / cover; }
+.login-body { padding: clamp(22px, 4vw, 48px); align-self: center; }
+.login-body form { display: flex; flex-direction: column; align-items: flex-start; margin-top: 22px; gap: 8px; }
+.login-body label { color: var(--blue); font-weight: 600; }
+.login-body input { width: 100%; max-width: 340px; height: 40px; background: #101923;
+  border: 1px solid #4c687e; border-radius: 2px; padding: 8px 10px; color: white; }
+.login-body .import-primary { margin-top: 8px; }
+.admin-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(215px,.42fr); gap: 18px; align-items: start; }
+.import-panel, .history-panel, .receipt { border: 1px solid #355064; border-radius: var(--radius); background: #172533; box-shadow: 0 2px 7px #0c141d52; }
+.import-panel { padding: 22px 24px; }
+.file-field { display: flex; justify-content: space-between; align-items: center; gap: 14px;
+  padding: 19px 0 14px; margin-top: 12px; border-top: 1px solid var(--line); }
+.file-field p { color: #adbfcc; margin-top: 3px; font-size: 13px; overflow-wrap: anywhere; }
+.file-btn { display: inline-flex; justify-content: center; align-items: center; flex-shrink: 0; min-height: 35px;
+  padding: 5px 13px; background: #263f53; color: #b9e5ff; border: 1px solid #4a708c; border-radius: 2px; }
+.file-btn:hover:not(:disabled) { color: white; background: #30536d; }
+.import-primary { color: #fff; font-weight: 600 !important; min-height: 40px; padding: 8px 21px;
+  border: 0; border-radius: 2px; background: linear-gradient(105deg,#167ea9,#2263a2); }
+.import-primary:hover:not(:disabled) { background: linear-gradient(105deg,#08769a,#2566a2); }
+.picked { display: flex; align-items: center; gap: 9px; padding: 5px 10px; margin: 3px 0; background: #111e29; border-radius: 2px; }
+.picked span { flex: 1; overflow-wrap: anywhere; min-width: 0; color: #edf4fa; }
+.picked small { white-space: nowrap; color: #b7cfdd; }
+.picked button { margin-left: auto; border: 0; background: transparent; color: #c4d9e6; min-width: 24px; min-height: 25px; }
+.import-action { display: flex; align-items: center; gap: 13px; padding-top: 20px; margin-top: 8px; border-top: 1px solid var(--line); }
+.import-action span, .receipt-foot { color: #b5c7d4; }
+.import-progress { margin-top: 16px; }
+.import-progress div, .history-heading, .receipt-head, .receipt-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.import-progress progress { width: 100%; height: 7px; accent-color: var(--blue); }
+.history-panel { background: #14202c; padding: 18px; }
+.history-heading h2 { font-size: 17px; }
+.history-switch { display: flex; gap: 3px; border-bottom: 1px solid var(--line); margin-top: 9px; }
+.history-switch button { padding: 6px 9px; border: 0; border-bottom: 2px solid transparent; color: #b7cbd8; background: none; }
+.history-switch button[aria-pressed="true"] { color: white; border-color: var(--blue); background: #263d50; }
+.batch-notice { margin: 16px 0 0 !important; color: #c4df97; }
+.batch-controls, .confirm-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 15px; }
+.batch-delete { padding: 6px 12px; color: #ffc5bb; background: #34282c; border: 1px solid #83554e; border-radius: 2px; }
+.batch-delete:hover { background: #512f31; }
+.confirm-batch { width: min(390px, 92vw); padding: 24px; background: #1a2a39; color: #c6d5df; border: 1px solid #47657b; border-radius: 3px; box-shadow: 0 15px 60px #0008; }
+.confirm-batch::backdrop { background: #0a121bd9; }
+.confirm-batch code { display: block; margin: 12px 0; color: #b2dcf5; }
+.import-link { border: 0; background: none; padding: 5px 1px; color: #91d4fc; white-space: nowrap; }
+.import-link:hover:not(:disabled) { color: #fff; text-decoration: underline; }
+.history-empty, .root-path { margin-top: 14px !important; color: #acbfcd; }
+.history-row { display: flex; width: 100%; text-align: left; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 0; color: #d3e2ec; border: 0; border-bottom: 1px solid var(--line); background: none; }
+.history-row:hover { color: #fff; }
+.history-row small, .receipt-table td small { display: block; color: #a8bfce; }
+.history-row b { color: var(--blue); font-size: 19px; }
+.root-path { border-top: 1px solid var(--line); padding-top: 12px; }
+.root-path h3 { font-size: 12px; margin-bottom: 3px; }
+.root-path code + h3 { margin-top: 8px; }
+.root-path .node-count { margin: 2px 0 8px; color: #b7cad8; font-size: 12px; }
+.admin-error { color: #ffb4a8 !important; margin-top: 12px !important; }
+.receipt { margin-top: 20px; padding: 20px 24px; scroll-margin-top: 78px; }
+.receipt:focus { outline: none; }
+.verified { display: flex; gap: 7px; align-items: center; margin-bottom: 4px; color: #c1de85; font-size: 12px; font-weight: 600; }
+.verified i { width: 7px; height: 7px; border-radius: 50%; background: #a5cb60; }
+.receipt-path { margin: 12px 0 !important; color: #c2d9e7; }
+.count-check { border-top: 1px solid var(--line); padding-top: 15px; margin-top: 12px; }
+.count-actions, .count-result { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.count-check p, .count-result span { color: #c2d2de; font-size: 13px; }
+.count-result { justify-content: flex-start; margin: 12px 0; }
+.count-result strong { font-size: 19px; color: #c1de85; font-variant-numeric: tabular-nums; }
+.receipt-table { overflow-x: auto; }
+.receipt-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.receipt-table th { background: #243b4e; color: #deebf4; white-space: nowrap; }
+.receipt-table :is(th, td) { text-align: right; padding: 9px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.receipt-table :is(th, td):first-child { text-align: left; overflow-wrap: anywhere; }
+.receipt-table td:not(:first-child) { white-space: nowrap; }
+.receipt-table td { vertical-align: top; }
+.receipt-table summary { color: #93c7e8; cursor: pointer; width: fit-content; font-size: 11px; }
+.hive-sql { margin-top: 12px; color: #c1d8e7; }
+.hive-sql summary { cursor: pointer; width: fit-content; color: #93c7e8; }
+.hive-sql pre { margin: 8px 0 0; padding: 10px; background: #101c26; white-space: pre-wrap; overflow-wrap: anywhere; }
+.receipt-foot { font-size: 12px; margin-top: 12px; }
+@media (max-width: 700px) {
+  :global(.admin-header .gh-inner) { height: auto; min-height: 54px; flex-wrap: wrap; padding: 9px 0; gap: 8px 14px; }
+  :global(.admin-header .gh-right) { display: none; }
+  :global(.admin-header .gh-nav) { gap: 8px; }
+  .admin-grid { grid-template-columns: minmax(0,1fr); }
+  .admin-login { grid-template-columns: 1fr; }
+  .login-art { min-height: 120px; background-position: center 37%; }
+  .import-panel, .receipt { padding: 17px 15px; }
+  .history-panel { padding: 15px; }
+  .receipt-head, .receipt-foot { flex-wrap: wrap; }
+  .receipt-table table { min-width: 510px; }
+  .file-field { align-items: flex-start; }
+}
+@media (max-width: 420px) {
+  .file-field { flex-wrap: wrap; gap: 8px; }
+  .admin-page { max-width: calc(100% - 24px); }
+}
