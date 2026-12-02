@@ -18,6 +18,7 @@ export default defineConfig({
   server: {
     port: 5180,
     proxy: {
+      '/api/admin': { target: 'http://127.0.0.1:8077', changeOrigin: false },
       '/api': {
         target: 'http://127.0.0.1:8077',
         changeOrigin: true,

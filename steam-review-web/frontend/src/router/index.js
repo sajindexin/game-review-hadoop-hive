@@ -5,6 +5,7 @@ import { createRouter, createWebHistory } from 'vue-router'
  */
 
 const routes = [
+  { path: '/admin', name: 'admin', component: () => import('../views/AdminView.vue') },
   { path: '/', name: 'home', component: () => import('../views/HomeView.vue') },
   { path: '/patch/:patchId', name: 'patch', component: () => import('../views/PatchView.vue') },
   { path: '/nlp', name: 'nlp', component: () => import('../views/NlpView.vue') },
