@@ -3,310 +3,252 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SubNav from '../components/SubNav.vue'
 import GameArtwork from '../components/GameArtwork.vue'
-import { askAgent, loadIndex, loadPatch } from '../api'
-import { esc, fmtDate, fmtInt } from '../lib/format'
-import { localAnswer, pct, pp, renderBackendAnswer } from '../lib/answers'
+import { confirmPiOperation, loadIndex, piArtifactUrl, piHealth, streamPiAgent } from '../api'
 
 const route = useRoute()
 const router = useRouter()
-
 const index = ref(null)
-const data = ref(null)
-const loading = ref(true)
-const notFound = ref(false)
+const available = ref(null)
 const busy = ref(false)
+const streaming = ref(false)
 const input = ref('')
-const messages = ref([])
 const chatBody = ref(null)
-
-let seq = 0
-const nextId = () => ++seq
-let bootSequence = 0
-
-/* 顶栏显示的是否走接口模式。构建产物由 server.py 托管，始终同源可用。 */
-const useBackend = true
+const storageKey = 'game-review-pi-session'
+let saved = {}
+try { saved = JSON.parse(sessionStorage.getItem(storageKey) || '{}') } catch { /* start a new session */ }
+const sessionId = ref(saved.sessionId || crypto.randomUUID())
+const messages = ref(Array.isArray(saved.messages) ? saved.messages : [])
+let controller
 
 const navItems = [
   { label: '商店', to: '/' },
   { label: '版本更新', to: { path: '/', hash: '#patches' } },
   { label: 'Agent 问答', active: true },
 ]
-
-const p = computed(() => data.value?.patch || {})
-const comments = computed(() => data.value?.comments || [])
-
-const stageStats = computed(() => data.value?.stats?.all || {})
-
-const ctxLine = computed(() => {
-  if (!data.value) return '载入数据中…'
-  return `${p.value.game}｜${p.value.patch_name}｜窗口 ${fmtDate(p.value.window_start)} — ${fmtDate(
-    p.value.window_end
-  )}`
+const patchId = computed(() => typeof route.query.patch === 'string' ? route.query.patch : '')
+const current = computed(() => {
+  for (const game of index.value?.games || []) {
+    const patch = game.patches.find(item => item.patch_id === patchId.value)
+    if (patch) return { game, patch }
+  }
+  return null
 })
+const suggestions = computed(() => [
+  '统计 12 款游戏的评测数量和推荐率。',
+  current.value ? '分析当前版本更新前后的反馈变化。' : '比较各游戏的更新前后反馈变化。',
+  '找出负面反馈增加最多的主题，给出评测原文。',
+  '生成一份游戏反馈分析报告，导出为 Word。',
+  '列出 HDFS 中的 Agent 工作目录。',
+])
 
-const ctxRows = computed(() => {
-  if (!data.value) return []
-  const b = stageStats.value.before || {}
-  const a = stageStats.value.after || {}
-  return [
-    ['版本', p.value.title_zh || p.value.patch_name, true],
-    ['发布', fmtDate(p.value.release_date), false],
-    ['更新前推荐率', `${pct(b.rate)}（${fmtInt(b.reviews)} 条）`, false],
-    ['更新后推荐率', `${pct(a.rate)}（${fmtInt(a.reviews)} 条）`, false],
-    ['净变化', pp(data.value.delta_pp), false],
-    ['改动条目', `${(p.value.items || []).length} 项`, false],
-    ['抽样评测', `${comments.value.length} 条`, false],
-  ]
-})
-
-const suggestions = computed(() => {
-  if (!data.value) return []
-  const title = p.value.title_zh || p.value.patch_name
-  return [
-    `${title} 更新后口碑变化如何？`,
-    '中文玩家和英文玩家的评价差多少？',
-    '这次更新里哪一项改动被提到最多？',
-    '帮我找几条不推荐的评测看看问题在哪。',
-    '评论量峰值出现在哪一天？',
-    '玩家主要在讨论什么？',
-    '更新后哪些方面的负面反馈增加了？',
-  ]
-})
-
-const patchOptions = computed(() => index.value?.games || [])
-
-/* ------------------------------------------------------------ 消息 */
-
-function pushMessage(role, html) {
-  messages.value.push({ id: nextId(), role, html })
-  scrollToEnd()
+const toolLabels = {
+  list_databases: '发现数据库', list_tables: '查看数据表', describe_table: '查看表结构',
+  query_hive: '查询 Hive', list_hdfs: '浏览 HDFS', stat_hdfs: '查看文件信息',
+  read_hdfs: '读取 HDFS 文件', prepare_hive_mutation: '准备记录修改',
+  prepare_hdfs_mutation: '准备文件操作', generate_chart: '生成图表',
+  generate_report: '生成报告', export_artifact: '导出文件', load_skill: '加载分析方法',
 }
 
-async function scrollToEnd() {
+function persist() {
+  try { sessionStorage.setItem(storageKey, JSON.stringify({ sessionId: sessionId.value, messages: messages.value })) } catch { /* storage quota */ }
+}
+
+async function scroll() {
   await nextTick()
-  const el = chatBody.value
-  if (el) el.scrollTop = el.scrollHeight
+  if (chatBody.value) chatBody.value.scrollTop = chatBody.value.scrollHeight
 }
 
-function focusLastBot() {
-  nextTick(() => {
-    const el = chatBody.value
-    if (!el) return
-    const nodes = el.querySelectorAll('.msg.bot')
-    const last = nodes[nodes.length - 1]
-    if (!last) return
-    const top = last.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
-    el.scrollTop = Math.max(0, top - 8)
-  })
+async function checkHealth() {
+  try { await piHealth(); available.value = true } catch { available.value = false }
 }
 
-async function ask(text) {
-  const q = (text || '').trim()
-  if (!q || busy.value || !data.value) return
-  const sequence = bootSequence
-  const context = data.value
-
-  busy.value = true
-  input.value = ''
-  pushMessage('user', esc(q))
-  await scrollToEnd()
-  if (sequence !== bootSequence) return
-
-  let html
-  try {
-    if (useBackend) {
-      const json = await askAgent(context.patch.patch_id, q)
-      html = renderBackendAnswer(json, context)
-    } else {
-      html = localAnswer(q, context)
-    }
-  } catch (e) {
-    html = `<p>问答接口暂时不可用（${esc(e.message)}），已回退到本地规则引擎。</p>` + localAnswer(q, context)
-  }
-
-  await new Promise((r) => setTimeout(r, 260))
-  if (sequence !== bootSequence) return
-  pushMessage('bot', html)
-  focusLastBot()
-  busy.value = false
-}
-
-function onSubmit() {
-  ask(input.value)
-}
-
-function switchPatch(id) {
-  router.push({ path: '/ask', query: { patch: id } })
-}
-
-/* ------------------------------------------------------------ 加载 */
-
-async function boot() {
-  const sequence = ++bootSequence
-  loading.value = true
-  notFound.value = false
-  busy.value = false
-  data.value = null
+function newSession() {
+  if (busy.value) return
+  sessionId.value = crypto.randomUUID()
   messages.value = []
-
-  if (!index.value) {
-    try {
-      const result = await loadIndex()
-      if (sequence !== bootSequence) return
-      index.value = result
-    } catch (e) {
-      if (sequence !== bootSequence) return
-      index.value = null
-    }
-  }
-
-  let id = route.query.patch
-  if (!id) {
-    const g0 = index.value?.games?.[0]
-    id = g0 ? g0.patches[0].patch_id : ''
-  }
-  if (!id) {
-    notFound.value = true
-    loading.value = false
-    return
-  }
-
-  try {
-    const result = await loadPatch(id)
-    if (sequence !== bootSequence) return
-    data.value = result
-  } catch (e) {
-    if (sequence !== bootSequence) return
-    notFound.value = true
-    loading.value = false
-    return
-  }
-  loading.value = false
-
-  document.title = `${p.value.game} · Agent 问答 · Steam 评测分析台`
-
-  pushMessage(
-    'bot',
-    `<p>已载入 <b>${esc(p.value.game)} · ${esc(p.value.title_zh || p.value.patch_name)}</b> 的版本窗口数据。</p>
-     <p>我可以回答推荐率变化、分语种差异、改动条目讨论度，也能查询 NLP 讨论主题与负面反馈变化，并检索已复核的评测原文。下方示例问题可直接点。</p>`
-  )
-
-  const q = route.query.q
-  if (q) setTimeout(() => {
-    if (sequence === bootSequence) ask(q)
-  }, 320)
+  persist()
 }
 
-onMounted(boot)
-watch(() => route.query.patch, boot)
+async function ask(question) {
+  const text = (question || '').trim()
+  if (!text || busy.value) return
+  busy.value = true
+  streaming.value = true
+  input.value = ''
+  messages.value.push({ id: crypto.randomUUID(), role: 'user', text })
+  messages.value.push({ id: crypto.randomUUID(), role: 'bot', text: '', tools: [], artifacts: [], confirmations: [], status: '正在连接 Agent…' })
+  const message = messages.value[messages.value.length - 1]
+  controller = new AbortController()
+  scroll()
+  try {
+    await streamPiAgent({
+      session_id: sessionId.value, question: text,
+      patch_id: patchId.value, appid: current.value?.game?.appid || '',
+    }, (event, data) => {
+      if (event === 'text') message.text += data.delta
+      if (event === 'status') message.status = data.message
+      if (event === 'tool') {
+        const existing = message.tools.find(item => item.id === data.id)
+        if (existing) Object.assign(existing, data)
+        else message.tools.push(data)
+        message.status = ''
+      }
+      if (event === 'artifact' && !message.artifacts.some(item => item.artifact_id === data.artifact_id)) {
+        message.artifacts.push(data)
+      }
+      if (event === 'confirmation') message.confirmations.push({ ...data, state: 'pending' })
+      if (event === 'error') message.error = data.message
+      if (event === 'done') message.status = ''
+      scroll()
+    }, controller.signal)
+    available.value = true
+  } catch (error) {
+    message.error = error.name === 'AbortError' ? '用户已停止本次任务。' : error.message
+  } finally {
+    message.status = ''
+    busy.value = false
+    streaming.value = false
+    controller = null
+    persist()
+  }
+}
+
+async function decide(operation, approved) {
+  if (busy.value || operation.state !== 'pending') return
+  busy.value = true
+  operation.state = 'submitting'
+  try {
+    const result = await confirmPiOperation({
+      session_id: sessionId.value, operation_id: operation.operation_id, approved,
+    })
+    operation.state = result.status
+    operation.receipt = result
+  } catch (error) {
+    operation.state = 'failed_or_unknown'
+    operation.receipt = { message: error.message }
+  } finally {
+    busy.value = false
+    persist()
+  }
+}
+
+onMounted(async () => {
+  document.title = '数据分析 Agent · Steam 评测分析台'
+  await Promise.all([checkHealth(), loadIndex().then(value => { index.value = value }).catch(() => {})])
+  scroll()
+  if (typeof route.query.q === 'string') ask(route.query.q)
+})
+
+watch(() => route.query.patch, () => {
+  if (typeof route.query.q === 'string' && !busy.value) ask(route.query.q)
+})
 </script>
 
 <template>
-  <SubNav :items="navItems" meta="本地数据包 · 4,884,580 条评测" />
-
+  <SubNav :items="navItems" meta="Hive · HDFS 数据分析" />
   <main class="wrap">
     <div class="breadcrumbs">
       <router-link to="/">全部游戏</router-link><span class="sep">›</span><span>Agent 问答</span>
     </div>
-
-    <div v-if="notFound" class="empty" style="margin-top: 40px">
-      找不到版本数据「{{ route.query.patch }}」，<router-link to="/">返回总览</router-link>
-    </div>
-
-    <template v-else>
-      <div class="flex" style="margin: 4px 0 14px">
-        <div>
-          <div style="font-size: 21px; color: #e6edf3">评测问答 Agent</div>
-          <div class="small muted">{{ ctxLine }}</div>
-        </div>
-        <div class="right">
-          <select
-            class="chip"
-            style="
-              height: 30px;
-              background: #16202d;
-              border-color: #2a475e;
-              color: #c6d4df;
-              padding: 0 8px;
-              max-width: 360px;
-            "
-            :value="p.patch_id"
-            @change="switchPatch($event.target.value)"
-          >
-            <optgroup v-for="g in patchOptions" :key="g.appid" :label="g.name">
-              <option v-for="pt in g.patches" :key="pt.patch_id" :value="pt.patch_id">
-                {{ pt.title_zh || pt.patch_name }}（{{ pt.release_date }}）
-              </option>
-            </optgroup>
-          </select>
-        </div>
+    <div class="flex" style="margin: 4px 0 14px; flex-wrap: wrap; gap: 12px">
+      <div>
+        <div style="font-size: 21px; color: #e6edf3">数据分析 Agent</div>
+        <div class="small muted">查询 Hive、管理 HDFS 文件、生成分析报告</div>
       </div>
-
-      <div class="chat-shell">
-        <div class="chat-panel">
-          <div class="chat-head">
-            <span class="dot"></span>
-            <div>
-              <div class="t">Review Analyst</div>
-              <div class="s">基于版本窗口统计 + 评测样本回答，回答中会标注数据口径</div>
-            </div>
-            <span class="right">{{ useBackend ? '接口模式（/api/ask）' : '本地规则引擎' }}</span>
-          </div>
-
-          <div ref="chatBody" class="chat-body">
-            <div v-if="loading" class="empty">正在载入版本数据…</div>
-
-            <div v-for="m in messages" :key="m.id" class="msg" :class="m.role">
-              <div class="who">{{ m.role === 'user' ? '你' : 'AI' }}</div>
-              <!-- 内容来自自己的后端 / 本地数据包，与原实现一致用 HTML 渲染 -->
-              <div class="bubble" v-html="m.html"></div>
-            </div>
-
-            <div v-if="busy" class="msg bot">
-              <div class="who">AI</div>
-              <div class="bubble"><span class="muted">正在检索窗口统计与评测样本…</span></div>
-            </div>
-          </div>
-
-          <form class="chat-input" @submit.prevent="onSubmit">
-            <input
-              v-model="input"
-              type="text"
-              placeholder="例如：这次更新的口碑变化如何？中文玩家怎么看？"
-              autocomplete="off"
-            />
-            <button class="btn btn-green" type="submit" :disabled="busy">发送</button>
-          </form>
+      <div class="right agent-actions">
+        <select class="chip agent-select" :value="patchId"
+          @change="router.push({ path: '/ask', query: $event.target.value ? { patch: $event.target.value } : {} })">
+          <option value="">全部游戏</option>
+          <optgroup v-for="game in index?.games || []" :key="game.appid" :label="game.name">
+            <option v-for="patch in game.patches" :key="patch.patch_id" :value="patch.patch_id">
+              {{ patch.title_zh || patch.patch_name }}
+            </option>
+          </optgroup>
+        </select>
+        <button class="btn" :disabled="busy" @click="newSession">新建对话</button>
+      </div>
+    </div>
+    <div class="chat-shell">
+      <div class="chat-panel">
+        <div class="chat-head">
+          <span class="dot" :style="{ background: available === false ? '#d79964' : '' }"></span>
+          <div><div class="t">Review Analyst</div><div class="s">Pi Agent · 实时数据工具</div></div>
+          <button v-if="available === false" class="btn right" @click="checkHealth">服务未连接 · 重试</button>
+          <span v-else class="right">{{ available ? 'Agent 已连接' : '正在检查服务' }}</span>
         </div>
-
-        <aside>
-          <div class="side-card">
-            <h3>示例问题</h3>
-            <div>
-              <button v-for="q in suggestions" :key="q" class="q" @click="ask(q)">{{ q }}</button>
-            </div>
+        <div ref="chatBody" class="chat-body" aria-live="polite">
+          <div v-if="!messages.length" class="empty agent-welcome">
+            <h2>今天想分析什么？</h2>
+            <p>查询游戏评测、分析版本变化、生成报告，或查看 HDFS 中的数据文件。</p>
           </div>
-
-          <div class="side-card">
-            <h3>当前上下文</h3>
-            <GameArtwork v-if="p.appid" class="context-game-art" :appid="p.appid" :name="p.game" :patch-id="p.patch_id" eager />
-            <div class="small" style="line-height: 1.9">
-              <div v-for="row in ctxRows" :key="row[0]">
-                {{ row[0] }}：<b v-if="row[2]" style="color: #fff">{{ row[1] }}</b
-                ><template v-else>{{ row[1] }}</template>
+          <div v-for="message in messages" :key="message.id" class="msg" :class="message.role">
+            <div class="who">{{ message.role === 'user' ? '你' : 'AI' }}</div>
+            <div class="bubble">
+              <div v-if="message.tools?.length" class="agent-tools">
+                <div v-for="tool in message.tools" :key="tool.id" class="agent-tool" :class="tool.status">
+                  <span>{{ tool.status === 'completed' ? '✓' : tool.status === 'error' ? '!' : '…' }}</span>
+                  {{ toolLabels[tool.name] || tool.name }}
+                </div>
+              </div>
+              <div v-if="message.status" class="muted">{{ message.status }}</div>
+              <div class="agent-text">{{ message.text }}</div>
+              <div v-if="message.error" class="agent-error">{{ message.error }}</div>
+              <div v-if="message.artifacts?.length" class="agent-artifacts">
+                <a v-for="artifact in message.artifacts" :key="artifact.artifact_id"
+                  :href="piArtifactUrl(artifact.artifact_id)" class="agent-artifact" download>
+                  <strong>{{ artifact.title || (artifact.kind === 'dataset' ? '查询结果' : artifact.filename) }}</strong>
+                  <span>{{ artifact.filename || '文件' }} · {{ artifact.bytes ? Math.ceil(artifact.bytes / 1024) + ' KB' : '下载' }}</span>
+                </a>
+              </div>
+              <div v-for="operation in message.confirmations || []" :key="operation.operation_id" class="agent-confirm">
+                <strong>数据操作确认</strong>
+                <pre>{{ JSON.stringify(operation.operation, null, 2) }}</pre>
+                <div v-if="operation.state === 'pending'" class="agent-actions">
+                  <button class="btn btn-green" :disabled="busy" @click="decide(operation, true)">确认执行</button>
+                  <button class="btn" :disabled="busy" @click="decide(operation, false)">取消</button>
+                </div>
+                <div v-else class="small">{{ operation.state }} <span v-if="operation.receipt">{{ JSON.stringify(operation.receipt) }}</span></div>
               </div>
             </div>
           </div>
-
-          <div class="side-card">
-            <h3>接口约定</h3>
-            <p>
-              页面通过 <code>POST /api/ask</code> 获取回答，入参
-              <code>{ patch_id, question }</code>；接口不可用时自动回退本地规则引擎。
-            </p>
-          </div>
-        </aside>
+        </div>
+        <form class="chat-input" @submit.prevent="ask(input)">
+          <textarea v-model="input" rows="2" placeholder="输入查询、分析或数据管理需求…" @keydown.enter.exact.prevent="ask(input)" />
+          <button v-if="streaming" class="btn" type="button" @click="controller?.abort()">停止</button>
+          <button v-else class="btn btn-green" type="submit" :disabled="busy || !input.trim()">发送</button>
+        </form>
       </div>
-    </template>
+      <aside>
+        <div class="side-card">
+          <h3>示例问题</h3>
+          <button v-for="question in suggestions" :key="question" class="q" :disabled="busy" @click="ask(question)">{{ question }}</button>
+        </div>
+        <div class="side-card">
+          <h3>当前上下文</h3>
+          <GameArtwork v-if="current" class="context-game-art" :appid="current.game.appid"
+            :name="current.game.name" :patch-id="current.patch.patch_id" eager />
+          <div class="small">{{ current ? current.game.name + ' · ' + (current.patch.title_zh || current.patch.patch_name) : '全部游戏与版本' }}</div>
+        </div>
+      </aside>
+    </div>
   </main>
 </template>
+
+<style scoped>
+.agent-actions { display: flex; align-items: center; gap: 8px; }
+.agent-select { max-width: 320px; height: 32px; background: #16202d; color: #c6d4df; border-color: #2a475e; padding: 0 8px; }
+.agent-welcome { padding: 48px 24px; }
+.agent-welcome h2 { color: #e6edf3; font-size: 23px; margin: 0 0 10px; }
+.agent-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
+.agent-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.agent-tool { background: #142434; border: 1px solid #30465b; border-radius: 4px; padding: 3px 8px; font-size: 12px; }
+.agent-tool.completed span { color: #9ccc65; }
+.agent-tool.error span, .agent-error { color: #f0a28e; }
+.agent-artifacts { display: grid; gap: 6px; margin-top: 12px; }
+.agent-artifact { display: flex; justify-content: space-between; gap: 12px; padding: 9px 12px; background: #122a40; border: 1px solid #305573; border-radius: 4px; color: #9fd2f6; text-decoration: none; }
+.agent-artifact span { font-size: 12px; align-self: center; }
+.agent-confirm { border: 1px solid #927149; background: #322b24; padding: 12px; border-radius: 5px; margin-top: 12px; }
+.agent-confirm pre { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.chat-input textarea { flex: 1; min-width: 0; resize: vertical; background: #152332; color: #d7e0eb; border: 1px solid #344b60; border-radius: 4px; padding: 9px 12px; font: inherit; }
+.chat-input textarea:focus { outline: 1px solid #67a9d1; }
+</style>

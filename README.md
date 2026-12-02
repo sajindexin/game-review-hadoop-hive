@@ -8,6 +8,8 @@
 
 [Hive 服务使用文档](docs/hive-service.md)包含 HiveServer2 连接信息、公共 Python 客户端使用方法和主要数据表。
 
+[Pi Agent 启动与联调](docs/pi-agent.md)说明问答工作台、Hive/HDFS 数据工具、图表和报告导出。
+
 公共 Hive 包和 Steam 爬虫使用同一个 uv workspace。需要 Python 3.12+，在仓库根目录同步全部成员的依赖：
 
 ```powershell

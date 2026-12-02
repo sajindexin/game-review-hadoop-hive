@@ -138,20 +138,9 @@ cd steam-review-web/frontend
 npm run build        # 输出到 steam-review-web/site/
 ```
 
-**方式三：接通检索 Agent（唐宇杰模块，联调用这个）**
+**方式三：启动 Pi Agent 问答工作台**
 
-```bash
-# 终端 1：先启动对方模块
-cd agent-retrieval
-python -m src.cli serve --port 8000
-
-# 终端 2：在已配置 Hive 的仓库根目录启动 Web 服务
-uv run --locked python steam-review-web/server.py --port 8066 --agent-base http://127.0.0.1:8000
-```
-
-启动日志会打印当前问答后端与回退策略。后端挂掉时自动回退本地规则引擎，页面不白屏。
-
-打开 <http://127.0.0.1:8066/>。问答接口 `POST /api/ask` 与页面同源，无需处理跨域。
+按 [Pi Agent 启动与联调](../docs/pi-agent.md) 分别启动 FastAPI 数据工具服务、Pi Agent 和 Web 服务。打开 `/ask`，即可使用多轮问答、流式工具状态、Hive 查询、报告下载和数据操作确认。
 
 ## Hive 版本 API
 
@@ -329,7 +318,20 @@ Vue 版只走 `/api/*` 接口，`frontend/src/api/index.js` 统一封装：
 
 在版本详情页展开改动条目即可查看复核引文及 Steam 原页链接。评测列表在打开标签页时分页查询 Hive。
 
-### 问答接口（POST）
+### Pi Agent 接口
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/agent/health` | 检查 Pi 服务 |
+| `POST /api/agent/stream` | 传入 `session_id`、`question`、可选 `appid` 与 `patch_id`，返回 SSE 文本及工具事件 |
+| `POST /api/agent/confirm` | 传入 `session_id`、`operation_id` 与 `approved`，处理待确认修改 |
+| `GET /api/agent/artifacts/{id}` | 下载查询结果、图表或报告 |
+
+Web 服务通过 `--pi-agent-base` 转发上述接口。前端默认使用同源 API。
+
+### 历史问答接口（POST）
+
+以下接口用于此前检索模块的联调记录。
 
 ```
 POST /api/ask

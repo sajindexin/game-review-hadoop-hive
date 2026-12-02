@@ -44,6 +44,7 @@ STATIC_ROOT = SITE
 
 # 由 --agent-base 指定；为 None 时走本地规则引擎
 AGENT_BASE: str | None = None
+PI_AGENT_BASE: str = "http://127.0.0.1:8101"
 
 
 # ---------------------------------------------------------------- Agent 适配层
@@ -540,6 +541,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         request = urlparse(self.path)
+        if request.path == "/api/agent/health" or re.fullmatch(
+            r"/api/agent/artifacts/[0-9a-f-]{36}", request.path
+        ):
+            self._proxy_pi()
+            return
         if request.path != "/api" and not request.path.startswith("/api/"):
             return super().do_GET()
 
@@ -580,6 +586,9 @@ class Handler(SimpleHTTPRequestHandler):
         self._send_json(200, payload, etag=etag)
 
     def do_POST(self):
+        if urlparse(self.path).path in ("/api/agent/stream", "/api/agent/confirm"):
+            self._proxy_pi()
+            return
         if urlparse(self.path).path != "/api/ask":
             self.send_error(404)
             return
@@ -618,11 +627,58 @@ class Handler(SimpleHTTPRequestHandler):
 
         self._send_json(200, result)
 
+    def _proxy_pi(self):
+        """Forward the domain Agent API, including its incremental SSE responses."""
+        data = None
+        if self.command == "POST":
+            if self.headers.get_content_type() != "application/json":
+                self._send_json(415, {"error": "Agent requests require application/json"})
+                return
+            origin = self.headers.get("Origin")
+            allowed_origins = {f"http://{self.headers.get('Host')}", "http://127.0.0.1:5180", "http://localhost:5180"}
+            if origin and origin not in allowed_origins:
+                self._send_json(403, {"error": "Agent requests must originate from the local workbench"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(400, {"error": "Invalid request length"})
+                return
+            if not 0 < length <= 1_000_000:
+                self._send_json(400, {"error": "Invalid request length"})
+                return
+            data = self.rfile.read(length)
+        request = urllib.request.Request(
+            PI_AGENT_BASE.rstrip("/") + urlparse(self.path).path,
+            data=data, method=self.command,
+            headers={"Content-Type": "application/json"} if data is not None else {},
+        )
+        try:
+            upstream = urllib.request.urlopen(request, timeout=300)
+        except urllib.error.HTTPError as exc:
+            upstream = exc
+        except (urllib.error.URLError, TimeoutError, OSError):
+            self._send_json(503, {"error": "Pi Agent 服务未启动或不可用"})
+            return
+        try:
+            with upstream:
+                self.send_response(upstream.status if hasattr(upstream, "status") else upstream.code)
+                for header in ("Content-Type", "Content-Disposition", "Content-Length", "Cache-Control"):
+                    if value := upstream.headers.get(header):
+                        self.send_header(header, value)
+                self.end_headers()
+                while chunk := upstream.read1(8192):
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+            self.close_connection = True
+
     def end_headers(self):
         # 允许 file:// 页面直接调接口时跨域
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        if not urlparse(self.path).path.startswith("/api/agent/"):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         super().end_headers()
 
     def do_OPTIONS(self):
@@ -631,13 +687,17 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def main():
-    global AGENT_BASE, STATIC_ROOT
+    global AGENT_BASE, PI_AGENT_BASE, STATIC_ROOT
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument(
         "--agent-base",
         default="",
         help="检索 Agent 地址，如 http://127.0.0.1:8000；留空则用本地规则引擎",
+    )
+    ap.add_argument(
+        "--pi-agent-base", default=os.getenv("PI_AGENT_BASE", "http://127.0.0.1:8101"),
+        help="Pi Agent 服务地址（问答工作台）",
     )
     ap.add_argument(
         "--data-source",
@@ -647,6 +707,7 @@ def main():
     )
     args = ap.parse_args()
     AGENT_BASE = (args.agent_base or "").strip() or None
+    PI_AGENT_BASE = args.pi_agent_base
     dataset.configure(DATA)
     configure_home_source(args.data_source)
 
@@ -660,7 +721,8 @@ def main():
     idx = load_index()
     print(f"服务已启动： http://127.0.0.1:{args.port}/")
     print(f"前端：       Vue 3 构建产物（{SITE}）")
-    print(f"接口：       POST http://127.0.0.1:{args.port}/api/ask")
+    print(f"问答接口：   POST http://127.0.0.1:{args.port}/api/agent/stream")
+    print(f"Pi Agent：   {PI_AGENT_BASE}")
     print(f"Hive 检查：  GET http://127.0.0.1:{args.port}/api/health/hive")
     print(f"首页数据源：  {args.data_source}" + {
         "auto": "（先查 Hive，不可用时回退静态包并在响应里标注）",
@@ -670,10 +732,6 @@ def main():
     if args.data_source != "static":
         print(f"Hive 地址：  {os.environ.get('HIVE_HOST', '(未设置)')}:{os.environ.get('HIVE_PORT', '10000')}")
     print(f"数据：       {idx['source']['games']} 款游戏 / {idx['source']['patches']} 个版本（静态包）")
-    if AGENT_BASE:
-        print(f"问答后端：   检索 Agent {AGENT_BASE}（不可用时自动回退本地规则引擎）")
-    else:
-        print("问答后端：   本地规则引擎（如需接通检索 Agent，加 --agent-base http://127.0.0.1:8000）")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
