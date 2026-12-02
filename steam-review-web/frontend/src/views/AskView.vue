@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SubNav from '../components/SubNav.vue'
 import GameArtwork from '../components/GameArtwork.vue'
+import MarkdownMessage from '../components/MarkdownMessage.vue'
 import { confirmPiOperation, loadIndex, piArtifactUrl, piHealth, streamPiAgent } from '../api'
 
 const route = useRoute()
@@ -191,7 +192,8 @@ watch(() => route.query.patch, () => {
                 </div>
               </div>
               <div v-if="message.status" class="muted">{{ message.status }}</div>
-              <div class="agent-text">{{ message.text }}</div>
+              <MarkdownMessage v-if="message.role === 'bot' && message.text" :text="message.text" />
+              <div v-else-if="message.text" class="agent-text">{{ message.text }}</div>
               <div v-if="message.error" class="agent-error">{{ message.error }}</div>
               <div v-if="message.artifacts?.length" class="agent-artifacts">
                 <a v-for="artifact in message.artifacts" :key="artifact.artifact_id"
@@ -240,6 +242,8 @@ watch(() => route.query.patch, () => {
 .agent-welcome { padding: 48px 24px; }
 .agent-welcome h2 { color: #e6edf3; font-size: 23px; margin: 0 0 10px; }
 .agent-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
+.chat-panel, .msg .bubble { min-width: 0; }
+.msg.bot .bubble { flex: 1; }
 .agent-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .agent-tool { background: #142434; border: 1px solid #30465b; border-radius: 4px; padding: 3px 8px; font-size: 12px; }
 .agent-tool.completed span { color: #9ccc65; }

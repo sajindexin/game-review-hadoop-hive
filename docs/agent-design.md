@@ -252,7 +252,7 @@ data_service/runtime/
 | `POST /api/agent/confirm` | 接收 `session_id`、`operation_id`、`approved`，返回确认处理结果 |
 | `GET /api/agent/artifacts/{id}` | 下载查询结果、图表和报告 |
 
-SSE 事件以 `event` 表示类型，以 `data` 携带 JSON 对象。前端根据事件更新对应的对话消息。
+SSE 事件以 `event` 表示类型，以 `data` 携带 JSON 对象。前端根据事件更新对应的对话消息。Agent 的文本增量累积为 Markdown，由独立消息组件实时渲染标题、列表、表格、代码块和链接。Markdown 解析时关闭原始 HTML，用户输入及操作确认信息继续使用文本展示。
 
 | 事件 | 含义 |
 | --- | --- |
