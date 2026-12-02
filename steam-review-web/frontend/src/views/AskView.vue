@@ -166,6 +166,7 @@ watch(() => route.query.patch, () => {
             </option>
           </optgroup>
         </select>
+        <router-link class="btn" to="/reports">报告管理</router-link>
         <button class="btn" :disabled="busy" @click="newSession">新建对话</button>
       </div>
     </div>
@@ -196,11 +197,13 @@ watch(() => route.query.patch, () => {
               <div v-else-if="message.text" class="agent-text">{{ message.text }}</div>
               <div v-if="message.error" class="agent-error">{{ message.error }}</div>
               <div v-if="message.artifacts?.length" class="agent-artifacts">
-                <a v-for="artifact in message.artifacts" :key="artifact.artifact_id"
-                  :href="piArtifactUrl(artifact.artifact_id)" class="agent-artifact" download>
+                <div v-for="artifact in message.artifacts" :key="artifact.artifact_id" class="agent-artifact">
                   <strong>{{ artifact.title || (artifact.kind === 'dataset' ? '查询结果' : artifact.filename) }}</strong>
-                  <span>{{ artifact.filename || '文件' }} · {{ artifact.bytes ? Math.ceil(artifact.bytes / 1024) + ' KB' : '下载' }}</span>
-                </a>
+                  <span class="agent-actions">
+                    <router-link v-if="artifact.kind === 'report'" :to="{ path: '/reports', query: { id: artifact.artifact_id } }">查看报告</router-link>
+                    <a :href="piArtifactUrl(artifact.artifact_id)" download>下载文件</a>
+                  </span>
+                </div>
               </div>
               <div v-for="operation in message.confirmations || []" :key="operation.operation_id" class="agent-confirm">
                 <strong>数据操作确认</strong>

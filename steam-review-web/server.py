@@ -542,7 +542,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         request = urlparse(self.path)
         if request.path == "/api/agent/health" or re.fullmatch(
-            r"/api/agent/artifacts/[0-9a-f-]{36}", request.path
+            r"/api/agent/(?:artifacts/[0-9a-f-]{36}|reports(?:/[0-9a-f-]{36})?)", request.path
         ):
             self._proxy_pi()
             return
@@ -586,7 +586,10 @@ class Handler(SimpleHTTPRequestHandler):
         self._send_json(200, payload, etag=etag)
 
     def do_POST(self):
-        if urlparse(self.path).path in ("/api/agent/stream", "/api/agent/confirm"):
+        path = urlparse(self.path).path
+        if path in ("/api/agent/stream", "/api/agent/confirm") or re.fullmatch(
+            r"/api/agent/reports/[0-9a-f-]{36}/(?:update|delete|export)", path
+        ):
             self._proxy_pi()
             return
         if urlparse(self.path).path != "/api/ask":

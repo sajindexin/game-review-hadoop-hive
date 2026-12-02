@@ -12,12 +12,14 @@ const nav = [
   { to: { path: '/', hash: '#patches' }, label: '版本', key: 'patches' },
   { to: { path: '/nlp' }, label: 'NLP 洞察', key: 'nlp' },
   { to: { path: '/ask' }, label: '问答', key: 'ask' },
+  { to: { path: '/reports' }, label: '报告', key: 'reports' },
 ]
 
 /* 版本页在旧实现里也高亮「商店」，保持一致的导航认知 */
 const activeKey = computed(() => {
   if (route.name === 'nlp') return 'nlp'
   if (route.name === 'ask') return 'ask'
+  if (route.name === 'reports') return 'reports'
   return 'store'
 })
 

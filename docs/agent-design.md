@@ -241,6 +241,18 @@ data_service/runtime/
 
 不同类型的产物分别存放在自己的 ID 目录。查询结果及报告默认保存于运行数据目录，浏览器通过产物 ID 下载。本地自定义导出以 `AGENT_LOCAL_EXPORT_DIR` 为根，HDFS 导出以 `AGENT_HDFS_ROOT` 为写入范围。
 
+### 报告管理页面
+
+`/reports` 提供报告列表、名称搜索、格式筛选、正文及图表预览、在线编辑、重命名、下载、导出和删除。报告元数据保存可编辑的结构化章节，历史报告可从既有生成文件恢复章节。保存时重新渲染原格式文件，记录更新时间并检查编辑前的版本时间，防止并发编辑覆盖。报告 ID、原始创建时间、数据集与图表关联保持一致。导出沿用现有路径配置，删除只作用于报告库中的指定报告。
+
+| Web 接口 | Python 数据服务 | 用途 |
+| --- | --- | --- |
+| `GET /api/agent/reports` | `GET /reports` | 列出历史报告及导出配置 |
+| `GET /api/agent/reports/{id}` | `GET /reports/{id}` | 查看正文、图表和数据来源 |
+| `POST /api/agent/reports/{id}/update` | `POST /reports/{id}/update` | 保存名称与章节 |
+| `POST /api/agent/reports/{id}/export` | `POST /reports/{id}/export` | 导出报告文件 |
+| `POST /api/agent/reports/{id}/delete` | `POST /reports/{id}/delete` | 删除历史报告 |
+
 ## 7. Web 交互与通信
 
 问答工作台位于 `/ask`，提供自然语言输入、游戏版本上下文选择、对话记录、工具执行进度、报告下载、数据操作确认及新建对话。前端调用同源 Web API，由 Web 服务将请求转发至 Pi Agent。

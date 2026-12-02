@@ -4,8 +4,10 @@ import csv
 from datetime import datetime, timezone
 import html
 import json
+import re
+import shutil
 from pathlib import Path
-from threading import Lock
+from threading import Lock, RLock
 from uuid import uuid4, UUID
 
 from fastapi.encoders import jsonable_encoder
@@ -16,6 +18,7 @@ class Artifacts:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         self.chart_lock = Lock()
+        self.report_lock = RLock()
 
     def _directory(self, artifact_id: str):
         if str(UUID(artifact_id)) != artifact_id:
@@ -46,8 +49,13 @@ class Artifacts:
             "created_at": datetime.now(timezone.utc).isoformat(),
             "local_path": str(path),
         }
-        (directory / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        self._save_metadata(directory, meta)
         return meta
+
+    def _save_metadata(self, directory, meta):
+        temporary = directory / "metadata.tmp"
+        temporary.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(directory / "metadata.json")
 
     def query(self, sql, rows):
         directory, meta = self.new("query.csv", "dataset")
@@ -119,14 +127,26 @@ class Artifacts:
         return self.finish(directory, {**meta, "title": spec["title"], "dataset_id": spec["dataset_id"]})
 
     def report(self, spec):
+        with self.report_lock:
+            directory, meta = self.new(f'report.{spec["format"]}', "report")
+            try:
+                self._render_report(spec, directory / meta["filename"])
+                return {key: value for key, value in self.finish(directory, {**meta, **spec}).items() if key != "sections"}
+            except Exception:
+                shutil.rmtree(directory)
+                raise
+
+    def _report_dependencies(self, spec):
         datasets = [self.metadata(item) for item in spec["dataset_ids"]]
         charts = [self.metadata(item) for item in spec["chart_ids"]]
         if any(item["kind"] != "dataset" for item in datasets) or any(item["kind"] != "chart" for item in charts):
             raise ValueError("Incorrect report artifact type")
+        return datasets, charts
+
+    def _render_report(self, spec, path):
+        datasets, charts = self._report_dependencies(spec)
         report_format = spec["format"]
-        directory, meta = self.new(f"report.{report_format}", "report")
         title, sections = spec["title"], spec["sections"]
-        path = directory / meta["filename"]
         if report_format == "docx":
             from docx import Document
             from docx.shared import Inches
@@ -165,11 +185,104 @@ class Artifacts:
             body = [f"# {title}"]
             for section in sections:
                 body.extend([f'## {section["title"]}', section["text"]])
-            for chart in charts:
-                body.append(f'- {chart["title"]}（图表文件 ID：{chart["artifact_id"]}）')
-            body.append("## 数据来源")
-            for dataset in datasets:
-                body.extend([f'{dataset["created_at"]} · {dataset["row_count"]} 条', f'```sql\n{dataset["sql"]}\n```'])
+            body.extend(self._markdown_sources(datasets, charts))
             path.write_text("\n\n".join(body), encoding="utf-8")
-        return self.finish(directory, {**meta, "title": title, "format": report_format,
-                                       "dataset_ids": spec["dataset_ids"], "chart_ids": spec["chart_ids"]})
+
+    @staticmethod
+    def _markdown_sources(datasets, charts):
+        body = [f'- {chart["title"]}（图表文件 ID：{chart["artifact_id"]}）' for chart in charts]
+        body.append("## 数据来源")
+        for dataset in datasets:
+            body.extend([f'{dataset["created_at"]} · {dataset["row_count"]} 条', f'```sql\n{dataset["sql"]}\n```'])
+        return body
+
+    def report_metadata(self, artifact_id):
+        meta = self.metadata(artifact_id)
+        if meta["kind"] != "report":
+            raise FileNotFoundError("Report not found")
+        return meta
+
+    def list_reports(self):
+        with self.report_lock:
+            reports = []
+            for path in self.root.glob("*/metadata.json"):
+                meta = json.loads(path.read_text(encoding="utf-8"))
+                if meta["kind"] == "report":
+                    reports.append({key: value for key, value in meta.items() if key != "sections"})
+            return sorted(reports, key=lambda item: item.get("updated_at", item["created_at"]), reverse=True)
+
+    def _legacy_sections(self, meta, datasets, charts):
+        """Recover sections from the fixed structure emitted by earlier report generators."""
+        path = self.file(meta["artifact_id"])
+        if meta["format"] == "docx":
+            from docx import Document
+
+            paragraphs = Document(path).paragraphs
+            sections = []
+            for index in range(1, len(paragraphs), 2):
+                heading = paragraphs[index]
+                if heading.style.name != "Heading 1" or index + 1 == len(paragraphs):
+                    break
+                paragraph = paragraphs[index + 1]
+                if paragraph.style.name != "Normal":
+                    break
+                if heading.text == "数据来源" and index == len(paragraphs) - 1 - 2 * len(datasets):
+                    break
+                sections.append({"title": heading.text, "text": paragraph.text})
+            return sections
+        content = path.read_text(encoding="utf-8")
+        if meta["format"] == "html":
+            body = content.split("</h1>", 1)[1].rsplit("<h2>数据来源</h2>", 1)[0]
+            sections = []
+            while match := re.match(r"<h2>(.*?)</h2><p>(.*?)</p>", body, re.S):
+                sections.append({"title": html.unescape(match[1]), "text": html.unescape(match[2])})
+                body = body[match.end():]
+            return sections
+        prefix = f'# {meta["title"]}\n\n'
+        suffix = "\n\n" + "\n\n".join(self._markdown_sources(datasets, charts))
+        if not content.startswith(prefix) or not content.endswith(suffix):
+            raise ValueError("Historical Markdown report structure could not be recovered")
+        body = content[len(prefix):-len(suffix)]
+        parts = re.split(r"(?:^|\n\n)## ([^\n]*)\n\n", body)
+        if parts[0]:
+            raise ValueError("Historical Markdown report structure could not be recovered")
+        return [{"title": parts[i], "text": parts[i + 1]} for i in range(1, len(parts), 2)]
+
+    def report_detail(self, artifact_id):
+        with self.report_lock:
+            meta = self.report_metadata(artifact_id)
+            datasets, charts = self._report_dependencies(meta)
+            sections = meta.get("sections")
+            if sections is None:
+                sections = self._legacy_sections(meta, datasets, charts)
+            return {**meta, "sections": sections, "datasets": datasets, "charts": charts}
+
+    def update_report(self, artifact_id, changes):
+        with self.report_lock:
+            meta = self.report_metadata(artifact_id)
+            if changes["revision"] != meta.get("updated_at", meta["created_at"]):
+                raise FileExistsError("Report was modified, reload it before saving")
+            directory = self._directory(artifact_id)
+            path = self.file(artifact_id)
+            temporary = directory / "report-update.tmp"
+            original = path.read_bytes()
+            updated = {**meta, "title": changes["title"], "sections": changes["sections"]}
+            try:
+                self._render_report(updated, temporary)
+                updated.update(bytes=temporary.stat().st_size, updated_at=datetime.now(timezone.utc).isoformat())
+                temporary.replace(path)
+                try:
+                    self._save_metadata(directory, updated)
+                except Exception:
+                    temporary.write_bytes(original)
+                    temporary.replace(path)
+                    raise
+            finally:
+                temporary.unlink(missing_ok=True)
+            return self.report_detail(artifact_id)
+
+    def delete_report(self, artifact_id):
+        with self.report_lock:
+            self.report_metadata(artifact_id)
+            directory = self._directory(artifact_id)
+            shutil.rmtree(directory)

@@ -136,10 +136,19 @@ export const server = createServer(async (request, response) => {
     }
     if (request.method === 'POST' && path === '/api/agent/stream') return await stream(request, response)
     if (request.method === 'POST' && path === '/api/agent/confirm') return await confirm(request, response)
+    const reportRoute = path.match(/^\/api\/agent(\/reports(?:\/([0-9a-f-]{36})(?:\/(update|delete|export))?)?)$/)
+    if (reportRoute && (!reportRoute[2] || validId(reportRoute[2]))) {
+      const method = reportRoute[3] ? 'POST' : 'GET'
+      if (request.method !== method) return json(response, 405, { error: 'Method not allowed' })
+      const input = method === 'POST' ? await body(request) : undefined
+      const upstream = await client.request(method, reportRoute[1], input, undefined, false)
+      return json(response, upstream.status, await upstream.json())
+    }
     if (request.method === 'GET' && path.startsWith('/api/agent/artifacts/')) {
       const id = path.split('/').at(-1)
       if (!validId(id)) return json(response, 400, { error: 'Invalid artifact ID' })
-      const upstream = await client.request('GET', `/artifacts/${id}`)
+      const upstream = await client.request('GET', `/artifacts/${id}`, undefined, undefined, false)
+      if (!upstream.ok) return json(response, upstream.status, await upstream.json())
       response.writeHead(200, {
         'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
         'Content-Disposition': upstream.headers.get('content-disposition') || 'attachment',

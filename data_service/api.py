@@ -2,12 +2,14 @@
 import hmac
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4, UUID
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlglot.errors import SqlglotError
 
@@ -43,6 +45,17 @@ class Report(BaseModel):
     sections: list[Section] = Field(min_length=1, max_length=30)
     dataset_ids: list[str] = Field(default_factory=list, max_length=20)
     chart_ids: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ReportUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    sections: list[Section] = Field(min_length=1, max_length=30)
+    revision: str
+
+
+class ReportExport(BaseModel):
+    destination: Literal["local", "hdfs"]
+    path: str = Field(min_length=1)
 
 
 class HiveMutation(BaseModel):
@@ -92,6 +105,10 @@ def create_app(settings=None, *, hive=None, hdfs=None):
     @app.exception_handler(FileNotFoundError)
     async def missing(request, exc):
         return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(FileExistsError)
+    async def conflict(request, exc):
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     @app.exception_handler(HiveConfigurationError)
     @app.exception_handler(HiveUnavailable)
@@ -152,16 +169,53 @@ def create_app(settings=None, *, hive=None, hdfs=None):
     def report(body: Report):
         return artifacts.report(body.model_dump())
 
+    @app.get("/reports")
+    def list_reports():
+        return {"reports": artifacts.list_reports(),
+                "local_export_dir": str(settings.local_export_dir) if settings.local_export_dir else None,
+                "hdfs_root": settings.hdfs_root if settings.hdfs_url else None}
+
+    @app.get("/reports/{artifact_id}")
+    def report_detail(artifact_id: str):
+        return artifacts.report_detail(artifact_id)
+
+    @app.post("/reports/{artifact_id}/update")
+    def update_report(artifact_id: str, body: ReportUpdate):
+        return artifacts.update_report(artifact_id, body.model_dump())
+
+    @app.post("/reports/{artifact_id}/delete")
+    def delete_report(artifact_id: str):
+        artifacts.delete_report(artifact_id)
+        return {"status": "completed", "artifact_id": artifact_id}
+
+    @app.post("/reports/{artifact_id}/export")
+    def export_report(artifact_id: str, body: ReportExport):
+        with artifacts.report_lock:
+            meta = artifacts.report_metadata(artifact_id)
+            if Path(body.path).suffix.lower() != "." + meta["format"]:
+                raise ValueError("Export path must use the report's file extension")
+            return export(Export(artifact_id=artifact_id, **body.model_dump()))
+
     @app.get("/artifacts/{artifact_id}")
     def download(artifact_id: str):
-        meta = artifacts.metadata(artifact_id)
-        return FileResponse(artifacts.file(artifact_id), filename=meta["filename"])
+        with artifacts.report_lock:
+            meta = artifacts.metadata(artifact_id)
+            if meta["kind"] != "report":
+                return FileResponse(artifacts.file(artifact_id), filename=meta["filename"])
+            title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", meta["title"]).strip(" .") or "report"
+            filename = f'{title}.{meta["format"]}'
+            media_type = {"html": "text/html", "md": "text/markdown",
+                          "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}[meta["format"]]
+            return Response(artifacts.file(artifact_id).read_bytes(), media_type=media_type,
+                            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"})
 
     @app.post("/export")
     def export(body: Export):
-        meta = artifacts.parquet(body.artifact_id) if body.format == "parquet" else artifacts.metadata(body.artifact_id)
-        artifact_id = meta["artifact_id"]
-        source = artifacts.file(artifact_id)
+        with artifacts.report_lock:
+            meta = artifacts.parquet(body.artifact_id) if body.format == "parquet" else artifacts.metadata(body.artifact_id)
+            artifact_id = meta["artifact_id"]
+            meta = {key: value for key, value in meta.items() if key != "sections"}
+            content = artifacts.file(artifact_id).read_bytes() if body.path else None
         if body.destination == "local":
             if body.path:
                 if settings.local_export_dir is None:
@@ -171,13 +225,13 @@ def create_app(settings=None, *, hive=None, hdfs=None):
                     raise ValueError("Local path is outside the configured export directory")
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("xb") as stream:
-                    stream.write(source.read_bytes())
+                    stream.write(content)
                 meta = {**meta, "local_path": str(path)}
             return {"status": "completed", **meta}
         if not body.path:
             raise ValueError("Specify an HDFS destination path")
         path = hdfs.path(body.path, write=True)
-        hdfs.upload(path, source.read_bytes())
+        hdfs.upload(path, content)
         return {**meta, "status": "completed", "path": path}
 
     @app.post("/mutations/prepare")

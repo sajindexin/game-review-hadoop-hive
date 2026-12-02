@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import json
 from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
@@ -77,6 +78,71 @@ class DataToolsTest(unittest.TestCase):
             "artifact_id": dataset["artifact_id"], "destination": "hdfs", "path": "/datasets/agent/reports/counts.csv",
         }).status_code, 200)
         self.hdfs.upload.assert_called_once()
+
+    def test_report_management(self):
+        sql = "SELECT appid, COUNT(*) AS count FROM game_reviews.reviews_v1 GROUP BY appid"
+        dataset = self.client.post("/hive/query", json={"sql": sql}).json()
+        dataset_id = dataset["artifact_id"]
+        chart = self.client.post("/charts", json={
+            "dataset_id": dataset_id, "title": "Counts", "kind": "bar", "x": "appid", "y": "count",
+        }).json()
+        chart_id = chart["artifact_id"]
+        sections = [{"title": "结果", "text": "中文 **50** < 90\n第二行"}, {"title": "数据来源", "text": "补充说明"}]
+        for extension in ("html", "md", "docx"):
+            with self.subTest(extension=extension):
+                created = self.client.post("/reports", json={
+                    "title": "原报告", "format": extension, "sections": sections,
+                    "dataset_ids": [dataset_id], "chart_ids": [chart_id],
+                }).json()
+                report_id = created["artifact_id"]
+                route = "/reports/" + report_id
+                self.assertEqual(self.client.get(route).json()["sections"], sections)
+                # Simulate reports from before structured sections were stored.
+                metadata_path = Path(created["local_path"]).parent / "metadata.json"
+                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                del metadata["sections"]
+                metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+                detail = self.client.get(route).json()
+                self.assertEqual(detail["sections"], sections)
+                self.assertEqual(detail["datasets"][0]["sql"], sql)
+                self.assertEqual(detail["charts"][0]["artifact_id"], chart_id)
+                changes = {"title": "新报告", "sections": [{"title": "新章节", "text": "修改结果"}],
+                           "revision": detail["created_at"]}
+                updated = self.client.post(route + "/update", json=changes)
+                self.assertEqual(updated.status_code, 200, updated.text)
+                self.assertEqual(updated.json()["created_at"], created["created_at"])
+                self.assertEqual(updated.json()["chart_ids"], [chart_id])
+                self.assertEqual(updated.json()["dataset_ids"], [dataset_id])
+                self.assertEqual(updated.json()["sections"], changes["sections"])
+                self.assertEqual(self.client.post(route + "/update", json=changes).status_code, 409)
+                download = self.client.get("/artifacts/" + report_id)
+                self.assertEqual(download.status_code, 200)
+                self.assertIn("%E6%96%B0%E6%8A%A5%E5%91%8A", download.headers["content-disposition"])
+                if extension == "docx":
+                    from docx import Document
+                    from io import BytesIO
+                    document = Document(BytesIO(download.content))
+                    self.assertIn("修改结果", [paragraph.text for paragraph in document.paragraphs])
+                    self.assertEqual(len(document.inline_shapes), 1)
+                else:
+                    self.assertIn("修改结果", download.text)
+                    self.assertIn("数据来源", download.text)
+                export = self.client.post(route + "/export", json={"destination": "local", "path": "reports/new." + extension})
+                self.assertEqual(export.status_code, 200, export.text)
+                self.assertEqual(Path(export.json()["local_path"]).read_bytes(), download.content)
+                self.assertEqual(self.client.post(route + "/export", json={"destination": "local", "path": "reports/new." + extension}).status_code, 409)
+                exported = self.client.post(route + "/export", json={"destination": "hdfs", "path": "/datasets/agent/reports/new." + extension})
+                self.assertEqual(exported.status_code, 200, exported.text)
+                self.hdfs.upload.assert_called_with(exported.json()["path"], download.content)
+                listed = self.client.get("/reports").json()["reports"]
+                self.assertEqual([item["title"] for item in listed], ["新报告"])
+                self.assertEqual(self.client.post(route + "/delete", json={}).status_code, 200)
+                self.assertEqual(self.client.get(route).status_code, 404)
+                self.assertEqual(self.client.get("/reports").json()["reports"], [])
+                self.assertTrue(Path(export.json()["local_path"]).is_file())
+                for dependency in (dataset_id, chart_id):
+                    self.assertEqual(self.client.get("/artifacts/" + dependency).status_code, 200)
+                    self.assertEqual(self.client.post("/reports/" + dependency + "/delete", json={}).status_code, 404)
 
     def test_confirm_exactly_once(self):
         operation = self.client.post("/mutations/prepare", json={

@@ -12,14 +12,14 @@ export class DataClient {
     private token = process.env.DATA_SERVICE_TOKEN || '',
   ) {}
 
-  async request(method: string, path: string, body?: unknown, signal?: AbortSignal) {
+  async request(method: string, path: string, body?: unknown, signal?: AbortSignal, checkStatus = true) {
     const response = await fetch(this.base.replace(/\/$/, '') + path, {
       method,
       headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(180_000)]) : AbortSignal.timeout(180_000),
     })
-    if (!response.ok) {
+    if (checkStatus && !response.ok) {
       const error = await response.text()
       throw new Error(`Data service HTTP ${response.status}: ${error.slice(0, 2000)}`)
     }

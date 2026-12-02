@@ -123,4 +123,22 @@ export const confirmPiOperation = async payload =>
 
 export const piArtifactUrl = id => API_BASE + '/api/agent/artifacts/' + encodeURIComponent(id)
 
+async function reportRequest(path = '', payload) {
+  const response = await fetch(API_BASE + '/api/agent/reports' + path, payload === undefined
+    ? { cache: 'no-store' }
+    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+  const result = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const detail = result.detail || result.error
+    throw new ApiError(typeof detail === 'string' ? detail : `报告请求失败（${response.status}）`, response.status)
+  }
+  return result
+}
+
+export const loadReports = () => reportRequest()
+export const loadReport = id => reportRequest('/' + encodeURIComponent(id))
+export const saveReport = (id, payload) => reportRequest('/' + encodeURIComponent(id) + '/update', payload)
+export const deleteReport = id => reportRequest('/' + encodeURIComponent(id) + '/delete', {})
+export const exportReport = (id, payload) => reportRequest('/' + encodeURIComponent(id) + '/export', payload)
+
 export { ApiError }
