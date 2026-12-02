@@ -15,6 +15,13 @@ const modelConfig = ref(null)
 const showModelConfig = ref(false)
 const modelReady = computed(() => Boolean(modelConfig.value?.configured))
 const busy = ref(false)
+const agentStatus = computed(() => {
+  if (available.value === null) return { text: '正在检查 Agent 服务', color: '#8396a6' }
+  if (available.value === false) return { text: 'Agent 服务未连接', color: '#e16d6d' }
+  if (!modelReady.value) return { text: '未配置模型', color: '#d79964' }
+  if (busy.value) return { text: `正在执行任务 · ${modelConfig.value.model}`, color: '#66b7ed' }
+  return { text: `Agent 已连接 · ${modelConfig.value.model}`, color: '#a4d007' }
+})
 const streaming = ref(false)
 const input = ref('')
 const chatBody = ref(null)
@@ -64,6 +71,7 @@ async function scroll() {
 }
 
 async function checkHealth() {
+  available.value = null
   try {
     await piHealth()
     modelConfig.value = await loadPiModelConfig()
@@ -171,10 +179,7 @@ watch(() => route.query.patch, () => {
       <router-link to="/">全部游戏</router-link><span class="sep">›</span><span>Agent 问答</span>
     </div>
     <div class="flex" style="margin: 4px 0 14px; flex-wrap: wrap; gap: 12px">
-      <div>
-        <div style="font-size: 21px; color: #e6edf3">数据分析 Agent</div>
-        <div class="small muted">查询 Hive、管理 HDFS 文件、生成分析报告</div>
-      </div>
+      <div style="font-size: 21px; color: #e6edf3">数据分析 Agent</div>
       <div class="right agent-actions">
         <select class="chip agent-select" :value="patchId"
           @change="router.push({ path: '/ask', query: $event.target.value ? { patch: $event.target.value } : {} })">
@@ -185,24 +190,32 @@ watch(() => route.query.patch, () => {
             </option>
           </optgroup>
         </select>
-        <button class="btn model-config-button" type="button" :disabled="busy || !modelConfig || showModelConfig" @click="showModelConfig = true">模型配置</button>
+        <button class="btn model-config-button" type="button" :disabled="busy || !modelConfig"
+          :aria-expanded="showModelConfig" aria-controls="agent-model-settings" @click="showModelConfig = !showModelConfig">
+          模型配置 <span aria-hidden="true">{{ showModelConfig ? '▴' : '▾' }}</span>
+        </button>
         <router-link class="btn" to="/reports">报告管理</router-link>
         <button class="btn" :disabled="busy" @click="newSession">新建对话</button>
       </div>
     </div>
-    <ModelSettings v-if="showModelConfig && modelConfig" :config="modelConfig" @saved="modelSaved" @cancel="showModelConfig = false" />
+    <ModelSettings v-if="modelConfig" v-show="showModelConfig" id="agent-model-settings"
+      :config="modelConfig" @saved="modelSaved" @cancel="showModelConfig = false" />
     <div class="chat-shell">
       <div class="chat-panel">
         <div class="chat-head">
-          <span class="dot" :style="{ background: available === false || !modelReady ? '#d79964' : '' }"></span>
-          <div><div class="t">Review Analyst</div><div class="s">Pi Agent · {{ modelReady ? modelConfig.model : '未配置模型' }}</div></div>
-          <button v-if="available === false" class="btn right" @click="checkHealth">服务未连接 · 重试</button>
-          <span v-else class="right">{{ available ? (modelReady ? 'Agent 已连接' : '请配置模型') : '正在检查服务' }}</span>
+          <details class="agent-status">
+            <summary :title="agentStatus.text" :aria-label="agentStatus.text">
+              <span class="dot" :style="{ color: agentStatus.color }" aria-hidden="true"></span>
+            </summary>
+            <div class="agent-status-info">
+              <span>{{ agentStatus.text }}</span>
+              <button v-if="available === false" class="btn" type="button" @click="checkHealth">重试</button>
+            </div>
+          </details>
         </div>
         <div ref="chatBody" class="chat-body" aria-live="polite">
           <div v-if="!messages.length" class="empty agent-welcome">
             <h2>今天想分析什么？</h2>
-            <p>查询游戏评测、分析版本变化、生成报告，或查看 HDFS 中的数据文件。</p>
           </div>
           <div v-for="message in messages" :key="message.id" class="msg" :class="message.role">
             <div class="who">{{ message.role === 'user' ? '你' : 'AI' }}</div>
@@ -266,7 +279,14 @@ watch(() => route.query.patch, () => {
 .model-config-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .agent-select { max-width: 320px; height: 32px; background: #16202d; color: #c6d4df; border-color: #2a475e; padding: 0 8px; }
 .agent-welcome { padding: 48px 24px; }
-.agent-welcome h2 { color: #e6edf3; font-size: 23px; margin: 0 0 10px; }
+.agent-welcome h2 { color: #e6edf3; font-size: 23px; margin: 0; }
+.chat-head { padding: 4px 12px; }
+.agent-status { position: relative; }
+.agent-status summary { display: grid; place-items: center; width: 28px; height: 28px; list-style: none; cursor: pointer; border-radius: 4px; }
+.agent-status summary::-webkit-details-marker { display: none; }
+.agent-status summary:hover, .agent-status summary:focus-visible { background: #30475a; }
+.agent-status .dot { width: 9px; height: 9px; background: currentColor; box-shadow: 0 0 6px currentColor; }
+.agent-status-info { position: absolute; top: calc(100% + 5px); left: 0; z-index: 2; display: flex; align-items: center; gap: 10px; width: max-content; max-width: 280px; padding: 10px 12px; background: #192d3e; border: 1px solid #3e5b71; border-radius: 4px; color: #d7e0eb; font-size: 12px; box-shadow: 0 3px 12px #0005; overflow-wrap: anywhere; }
 .agent-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; }
 .chat-panel, .msg .bubble { min-width: 0; }
 .msg.bot .bubble { flex: 1; }
