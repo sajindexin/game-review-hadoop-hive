@@ -12,8 +12,19 @@ dependencies = [
     "thrift>=0.16,<1",
 ]
 
+[project.optional-dependencies]
+agent = [
+    "fastapi>=0.165.0",
+    "httpx>=0.28.1",
+    "matplotlib>=3.11.2",
+    "pyarrow>=26.0.1",
+    "python-docx>=1.2.0",
+    "sqlglot>=30.36.0",
+    "uvicorn>=0.55.0",
+]
+
 [tool.setuptools]
-packages = ["hive_service"]
+packages = ["hive_service", "data_service"]
 
 [tool.uv.workspace]
 members = ["crawler"]
