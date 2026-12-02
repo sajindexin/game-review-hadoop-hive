@@ -70,7 +70,16 @@ class HiveClient:
         with self._cache_lock:
             self._cache.clear()
 
-    def _query(self, sql: str, params, limit: int) -> list[dict[str, Any]]:
+    def execute(self, sql: str, params: dict | tuple | list | None = None) -> None:
+        """Commit a DML statement prepared by trusted application code."""
+        if not sql.strip() or sql.lstrip().split()[0].upper() not in {"INSERT", "UPDATE", "DELETE"}:
+            raise HiveQueryError("Expected an INSERT, UPDATE or DELETE statement")
+        try:
+            self._query(sql, params, 1, write=True)
+        finally:
+            self.clear_cache()
+
+    def _query(self, sql: str, params, limit: int, *, write: bool = False) -> list[dict[str, Any]]:
         config = self.config
         sock = TSocket.TSocket(config.host, config.port)
         sock.setTimeout(config.connect_timeout * 1000)
@@ -114,6 +123,8 @@ class HiveClient:
                     raise HiveQueryError("Hive query failed") from RuntimeError(status.errorMessage or str(state))
                 sleep(min(0.2, remaining()))
 
+            if write:
+                return []
             remaining()
             description = cursor.description
             if not description:
