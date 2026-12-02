@@ -235,6 +235,11 @@ __marimo__/
 Thumbs.db
 Desktop.ini
 
+# Agent runtime state and installed JavaScript dependencies
+/data_service/runtime/
+/agent-service/runtime/
+/agent-service/node_modules/
+
 # 大体积结果原表：超过 GitHub 100MB 单文件限制，提交版用同名 .gz 代替（见 data/result/README.md）
 nlp-topic-sentiment/data/result/topic_sentiment_detail_en.csv
 nlp-topic-sentiment/data/result/topic_sentiment_review_summary_en.csv

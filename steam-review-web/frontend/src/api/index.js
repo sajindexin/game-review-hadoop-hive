@@ -72,19 +72,78 @@ export const loadVerified = async (patchId) => {
 
 /* ------------------------------------------------------------ 问答接口 */
 
-export const askAgent = async (patchId, question) => {
-  let res
-  try {
-    res = await fetch(API_BASE + '/api/ask', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ patch_id: patchId, question }),
-    })
-  } catch (e) {
-    throw new ApiError('问答接口连接失败', 0)
+export const piHealth = () => getJson('/api/agent/health')
+
+export const loadPiModelConfig = () => getJson('/api/agent/model-config')
+
+async function piPost(path, payload, signal) {
+  const res = await fetch(API_BASE + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new ApiError(body.error || 'Agent 请求失败', res.status)
   }
-  if (!res.ok) throw new ApiError('接口返回 ' + res.status, res.status)
-  return res.json()
+  return res
 }
+
+export async function streamPiAgent(payload, onEvent, signal) {
+  const res = await piPost('/api/agent/stream', payload, signal)
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let finished = false
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      buffer += decoder.decode(value, { stream: !done })
+      let end
+      while ((end = buffer.indexOf('\n\n')) !== -1) {
+        const frame = buffer.slice(0, end)
+        buffer = buffer.slice(end + 2)
+        const lines = frame.split('\n')
+        const event = lines.find(line => line.startsWith('event: '))?.slice(7)
+        const data = lines.find(line => line.startsWith('data: '))?.slice(6)
+        if (event && data) {
+          onEvent(event, JSON.parse(data))
+          if (event === 'done' || event === 'error') finished = true
+        }
+      }
+      if (done) break
+    }
+    if (!finished) throw new ApiError('Agent 连接提前结束', 0)
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+export const confirmPiOperation = async payload =>
+  (await piPost('/api/agent/confirm', payload)).json()
+
+export const savePiModelConfig = async payload =>
+  (await piPost('/api/agent/model-config', payload)).json()
+
+export const piArtifactUrl = id => API_BASE + '/api/agent/artifacts/' + encodeURIComponent(id)
+
+async function reportRequest(path = '', payload) {
+  const response = await fetch(API_BASE + '/api/agent/reports' + path, payload === undefined
+    ? { cache: 'no-store' }
+    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+  const result = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const detail = result.detail || result.error
+    throw new ApiError(typeof detail === 'string' ? detail : `报告请求失败（${response.status}）`, response.status)
+  }
+  return result
+}
+
+export const loadReports = () => reportRequest()
+export const loadReport = id => reportRequest('/' + encodeURIComponent(id))
+export const saveReport = (id, payload) => reportRequest('/' + encodeURIComponent(id) + '/update', payload)
+export const deleteReport = id => reportRequest('/' + encodeURIComponent(id) + '/delete', {})
+export const exportReport = (id, payload) => reportRequest('/' + encodeURIComponent(id) + '/export', payload)
 
 export { ApiError }

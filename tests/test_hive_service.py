@@ -65,6 +65,15 @@ class QueryTests(unittest.TestCase):
             self.client.query("SELECT 1")
         self.cursor.close.assert_called_once()
 
+    def test_dml_releases_resources_without_fetching(self):
+        self.cursor.description = None
+        self.client.execute("UPDATE agent.notes SET note=%s WHERE id=%s", ("new", 1))
+        self.cursor.execute.assert_called_once_with(
+            "UPDATE agent.notes SET note=%s WHERE id=%s", ("new", 1), async_=True
+        )
+        self.cursor.fetchmany.assert_not_called()
+        self.cursor.close.assert_called_once()
+
     def test_timeout_cancels_and_closes(self):
         self.cursor.poll.return_value = SimpleNamespace(operationState=TOperationState.TIMEDOUT_STATE)
         with self.assertRaises(HiveTimeout):

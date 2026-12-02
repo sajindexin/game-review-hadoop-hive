@@ -11,6 +11,8 @@ const routes = [
   { path: '/nlp', name: 'nlp', component: () => import('../views/NlpView.vue') },
   { path: '/ask', name: 'ask', component: () => import('../views/AskView.vue') },
 
+  { path: '/reports', name: 'reports', component: () => import('../views/ReportsView.vue') },
+
   // —— 兼容旧链接 ——
   { path: '/index.html', redirect: (to) => ({ path: '/', query: to.query, hash: to.hash }) },
   {
