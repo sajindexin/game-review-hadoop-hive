@@ -2,6 +2,8 @@
 
 问答页面使用 Pi Coding Agent SDK 执行多轮模型对话，并通过 FastAPI 调用共享 Hive 和 HttpFS。模型可根据问题发现数据表、编写查询、生成图表和报告，并准备数据修改操作。
 
+总体架构、工具接口和业务流程见 [Agent 设计文档](agent-design.md)。
+
 ```mermaid
 flowchart LR
     UI[Vue 问答页面] --> Web[Web API 代理]
