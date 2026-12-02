@@ -190,15 +190,11 @@ watch(() => route.query.patch, () => {
             </option>
           </optgroup>
         </select>
-        <button class="btn model-config-button" type="button" :disabled="busy || !modelConfig"
-          :aria-expanded="showModelConfig" aria-controls="agent-model-settings" @click="showModelConfig = !showModelConfig">
-          模型配置 <span aria-hidden="true">{{ showModelConfig ? '▴' : '▾' }}</span>
-        </button>
         <router-link class="btn" to="/reports">报告管理</router-link>
         <button class="btn" :disabled="busy" @click="newSession">新建对话</button>
       </div>
     </div>
-    <ModelSettings v-if="modelConfig" v-show="showModelConfig" id="agent-model-settings"
+    <ModelSettings v-if="modelConfig" v-model:expanded="showModelConfig" :busy="busy"
       :config="modelConfig" @saved="modelSaved" @cancel="showModelConfig = false" />
     <div class="chat-shell">
       <div class="chat-panel">
@@ -275,8 +271,6 @@ watch(() => route.query.patch, () => {
 
 <style scoped>
 .agent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.model-config-button { background: #263d50; color: #c5d9e9; border: 1px solid #3e5b71; }
-.model-config-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .agent-select { max-width: 320px; height: 32px; background: #16202d; color: #c6d4df; border-color: #2a475e; padding: 0 8px; }
 .agent-welcome { padding: 48px 24px; }
 .agent-welcome h2 { color: #e6edf3; font-size: 23px; margin: 0; }
