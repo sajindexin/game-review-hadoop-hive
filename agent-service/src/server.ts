@@ -3,11 +3,21 @@ import { rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { openSession, readPending, validId } from './runtime.js'
+import { invalidateModelCache, openSession, readPending, runtimeDir, validId } from './runtime.js'
+import { publicModelSettings, saveModelSettings } from './model-settings.js'
 import { DataClient, type Emit } from './tools.js'
 
 const client = new DataClient()
 const active = new Set<string>()
+let configuringModel = false
+
+function errorMessage(error: unknown) {
+  let message = error instanceof Error ? error.message : String(error)
+  for (const key of [process.env.PI_WEB_MODEL_API_KEY, process.env.GRA_LLM_API_KEY, process.env.DEEPSEEK_API_KEY]) {
+    if (key) message = message.replaceAll(key, '[已隐藏]')
+  }
+  return message
+}
 
 function json(response: ServerResponse, status: number, payload: unknown) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -34,6 +44,7 @@ async function stream(request: IncomingMessage, response: ServerResponse) {
   if (!validId(id) || typeof question !== 'string' || !question.trim() || question.length > 16000) {
     return json(response, 400, { error: 'Invalid session ID or question' })
   }
+  if (configuringModel) return json(response, 409, { error: '正在保存模型配置，请稍后重试' })
   if (active.has(id)) return json(response, 409, { error: '此会话正在执行任务' })
   active.add(id)
   response.writeHead(200, {
@@ -78,7 +89,7 @@ async function stream(request: IncomingMessage, response: ServerResponse) {
     }
     emit('done', { session_id: id })
   } catch (error) {
-    emit('error', { message: error instanceof Error ? error.message : String(error) })
+    emit('error', { message: errorMessage(error) })
   } finally {
     clearInterval(interval)
     response.off('close', disconnect)
@@ -96,6 +107,7 @@ async function confirm(request: IncomingMessage, response: ServerResponse) {
   if (!validId(id) || !validId(operationId) || typeof input.approved !== 'boolean') {
     return json(response, 400, { error: 'Invalid confirmation request' })
   }
+  if (configuringModel) return json(response, 409, { error: '正在保存模型配置，请稍后重试' })
   if (active.has(id)) return json(response, 409, { error: '此会话正在执行任务' })
   active.add(id)
   let opened: Awaited<ReturnType<typeof openSession>> | undefined
@@ -128,12 +140,40 @@ async function confirm(request: IncomingMessage, response: ServerResponse) {
   }
 }
 
+async function modelConfig(request: IncomingMessage, response: ServerResponse) {
+  if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(request.headers.host || '')) {
+    return json(response, 403, { error: '模型配置仅限本地工作台访问' })
+  }
+  if (request.method === 'GET') return json(response, 200, await publicModelSettings(runtimeDir))
+  if (request.method !== 'POST') return json(response, 405, { error: 'Method not allowed' })
+  if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) {
+    return json(response, 403, { error: '模型配置请求必须来自本地工作台' })
+  }
+  if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
+    return json(response, 415, { error: '模型配置需要 JSON 请求' })
+  }
+  let input
+  try { input = await body(request) } catch { return json(response, 400, { error: '无效的模型配置请求' }) }
+  if (active.size || configuringModel) return json(response, 409, { error: '请等待当前 Agent 任务结束后再修改模型配置' })
+  configuringModel = true
+  try {
+    const result = await saveModelSettings(runtimeDir, input)
+    invalidateModelCache()
+    json(response, 200, result)
+  } catch (error) {
+    json(response, 400, { error: errorMessage(error) })
+  } finally {
+    configuringModel = false
+  }
+}
+
 export const server = createServer(async (request, response) => {
   try {
     const path = new URL(request.url || '/', 'http://localhost').pathname
     if (request.method === 'GET' && path === '/api/agent/health') {
       return json(response, 200, { status: 'ok', runtime: 'pi' })
     }
+    if (path === '/api/agent/model-config') return await modelConfig(request, response)
     if (request.method === 'POST' && path === '/api/agent/stream') return await stream(request, response)
     if (request.method === 'POST' && path === '/api/agent/confirm') return await confirm(request, response)
     const reportRoute = path.match(/^\/api\/agent(\/reports(?:\/([0-9a-f-]{36})(?:\/(update|delete|export))?)?)$/)

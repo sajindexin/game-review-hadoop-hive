@@ -74,6 +74,8 @@ export const loadVerified = async (patchId) => {
 
 export const piHealth = () => getJson('/api/agent/health')
 
+export const loadPiModelConfig = () => getJson('/api/agent/model-config')
+
 async function piPost(path, payload, signal) {
   const res = await fetch(API_BASE + path, {
     method: 'POST',
@@ -120,6 +122,9 @@ export async function streamPiAgent(payload, onEvent, signal) {
 
 export const confirmPiOperation = async payload =>
   (await piPost('/api/agent/confirm', payload)).json()
+
+export const savePiModelConfig = async payload =>
+  (await piPost('/api/agent/model-config', payload)).json()
 
 export const piArtifactUrl = id => API_BASE + '/api/agent/artifacts/' + encodeURIComponent(id)
 

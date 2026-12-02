@@ -24,7 +24,7 @@ uv sync --extra agent --locked
 npm --prefix agent-service ci
 ```
 
-以下三个终端均从仓库根目录启动。`<自定义令牌>` 在两个服务中使用同一个值，模型密钥填写自己的 API Key。`.env.example` 提供配置项示例，实际进程通过环境变量读取配置。
+以下三个终端均从仓库根目录启动。`<自定义令牌>` 在两个服务中使用同一个值。`.env.example` 提供配置项示例。模型可以在问答网页中配置，也可以使用启动环境变量。
 
 ### 终端一：数据工具服务（8100）
 
@@ -60,6 +60,12 @@ uv run --extra agent --locked python steam-review-web/server.py --port 8077 --da
 ```
 
 打开 [Agent 问答工作台](http://127.0.0.1:8077/ask)。集群维护期间可使用 `--data-source static` 演示网页，Agent 的 Hive 工具仍连接所配置的真实 Hive。开发模式可另开 Vite 服务，转发到 8077。
+
+### 网页模型配置
+
+进入问答页面，点击“模型配置”，填写模型名称、API 端点和 API Key。API 端点支持基础地址以及以 `/chat/completions` 结尾的完整地址。尚未配置模型时会自动展开表单。
+
+保存后的配置应用于下一次 Agent 任务，无需重启。修改模型名称时可留空 Key 以保留已有密钥，更换端点需要填写对应的 Key。网页只显示密钥配置状态，保存的密钥位于本地运行目录 `AGENT_RUNTIME_DIR/model-settings.json`（默认 `agent-service/runtime/model-settings.json`，明文文件，已被 Git 忽略）。网页配置优先于启动环境变量和 Pi 模型配置文件。
 
 ## 功能
 

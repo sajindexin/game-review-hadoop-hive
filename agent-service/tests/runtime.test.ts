@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer, type Server, type IncomingMessage } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,6 +25,7 @@ test('real Pi SDK streams tools, stores session context and confirms a mutation 
   const artifactId = randomUUID()
   const operationId = randomUUID()
   const calls: string[] = []
+  const modelCalls: { model: string; authorization?: string }[] = []
   let priorQuestionRestored = false
   const data = createServer(async (req, res) => {
     calls.push(req.url || '')
@@ -42,6 +43,7 @@ test('real Pi SDK streams tools, stores session context and confirms a mutation 
   })
   const model = createServer(async (req, res) => {
     const input = await readJson(req)
+    modelCalls.push({ model: input.model, authorization: req.headers.authorization })
     const toolNames = input.tools.map((tool: { function: { name: string } }) => tool.function.name)
     assert.ok(toolNames.includes('query_hive'))
     assert.ok(!toolNames.includes('bash'))
@@ -124,6 +126,37 @@ test('real Pi SDK streams tools, stores session context and confirms a mutation 
     assert.equal((await (await confirm()).json()).status, 'completed')
     assert.notEqual((await confirm()).status, 200)
     assert.equal(calls.filter(call => call.endsWith('/commit')).length, 1)
+
+    const configUrl = base + '/api/agent/model-config'
+    const startup = await (await fetch(configUrl)).json()
+    assert.equal(startup.model, 'test-model')
+    assert.equal(startup.key_configured, true)
+    assert.equal(startup.source, 'environment')
+    assert.ok(!('api_key' in startup))
+    const save = (payload: unknown) => fetch(configUrl, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    })
+    const updated = await save({ model: 'updated-model', endpoint: modelUrl + '/v1/chat/completions', api_key: 'mock-ui-key' })
+    assert.equal(updated.status, 200)
+    const config = await updated.json()
+    assert.equal(config.endpoint, modelUrl + '/v1')
+    assert.equal(config.source, 'saved')
+    assert.ok(!JSON.stringify(config).includes('mock-ui-key'))
+    await prompt('使用新模型回答')
+    assert.equal(modelCalls.at(-1)?.model, 'updated-model')
+    assert.equal(modelCalls.at(-1)?.authorization, 'Bearer mock-ui-key')
+    assert.equal((await save({ model: 'another-model', endpoint: modelUrl + '/v1/' })).status, 200)
+    await prompt('继续回答')
+    assert.equal(modelCalls.at(-1)?.model, 'another-model')
+    assert.equal(modelCalls.at(-1)?.authorization, 'Bearer mock-ui-key')
+    assert.equal((await save({ model: 'another-model', endpoint: 'http://127.0.0.1:1/v1' })).status, 400)
+    assert.equal((await save({ model: 'another-model', endpoint: 'file:///invalid', api_key: 'mock-ui-key' })).status, 400)
+    const persisted = JSON.parse(await readFile(join(root, 'model-settings.json'), 'utf8'))
+    assert.equal(persisted.model, 'another-model')
+    assert.equal(persisted.api_key, 'mock-ui-key')
+    const current = await (await fetch(configUrl)).json()
+    assert.equal(current.model, 'another-model')
+    assert.ok(!('api_key' in current))
   } finally {
     for (const item of [server, data, model]) {
       item.closeAllConnections()

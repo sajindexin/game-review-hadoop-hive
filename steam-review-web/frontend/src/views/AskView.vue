@@ -4,12 +4,16 @@ import { useRoute, useRouter } from 'vue-router'
 import SubNav from '../components/SubNav.vue'
 import GameArtwork from '../components/GameArtwork.vue'
 import MarkdownMessage from '../components/MarkdownMessage.vue'
-import { confirmPiOperation, loadIndex, piArtifactUrl, piHealth, streamPiAgent } from '../api'
+import ModelSettings from '../components/ModelSettings.vue'
+import { confirmPiOperation, loadIndex, loadPiModelConfig, piArtifactUrl, piHealth, streamPiAgent } from '../api'
 
 const route = useRoute()
 const router = useRouter()
 const index = ref(null)
 const available = ref(null)
+const modelConfig = ref(null)
+const showModelConfig = ref(false)
+const modelReady = computed(() => Boolean(modelConfig.value?.configured))
 const busy = ref(false)
 const streaming = ref(false)
 const input = ref('')
@@ -60,7 +64,17 @@ async function scroll() {
 }
 
 async function checkHealth() {
-  try { await piHealth(); available.value = true } catch { available.value = false }
+  try {
+    await piHealth()
+    modelConfig.value = await loadPiModelConfig()
+    available.value = true
+    if (!modelReady.value) showModelConfig.value = true
+  } catch { available.value = false }
+}
+
+function modelSaved(config) {
+  modelConfig.value = config
+  showModelConfig.value = false
 }
 
 function newSession() {
@@ -73,6 +87,11 @@ function newSession() {
 async function ask(question) {
   const text = (question || '').trim()
   if (!text || busy.value) return
+  if (!modelReady.value || showModelConfig.value) {
+    input.value = text
+    showModelConfig.value = true
+    return
+  }
   busy.value = true
   streaming.value = true
   input.value = ''
@@ -166,17 +185,19 @@ watch(() => route.query.patch, () => {
             </option>
           </optgroup>
         </select>
+        <button class="btn model-config-button" type="button" :disabled="busy || !modelConfig || showModelConfig" @click="showModelConfig = true">模型配置</button>
         <router-link class="btn" to="/reports">报告管理</router-link>
         <button class="btn" :disabled="busy" @click="newSession">新建对话</button>
       </div>
     </div>
+    <ModelSettings v-if="showModelConfig && modelConfig" :config="modelConfig" @saved="modelSaved" @cancel="showModelConfig = false" />
     <div class="chat-shell">
       <div class="chat-panel">
         <div class="chat-head">
-          <span class="dot" :style="{ background: available === false ? '#d79964' : '' }"></span>
-          <div><div class="t">Review Analyst</div><div class="s">Pi Agent · 实时数据工具</div></div>
+          <span class="dot" :style="{ background: available === false || !modelReady ? '#d79964' : '' }"></span>
+          <div><div class="t">Review Analyst</div><div class="s">Pi Agent · {{ modelReady ? modelConfig.model : '未配置模型' }}</div></div>
           <button v-if="available === false" class="btn right" @click="checkHealth">服务未连接 · 重试</button>
-          <span v-else class="right">{{ available ? 'Agent 已连接' : '正在检查服务' }}</span>
+          <span v-else class="right">{{ available ? (modelReady ? 'Agent 已连接' : '请配置模型') : '正在检查服务' }}</span>
         </div>
         <div ref="chatBody" class="chat-body" aria-live="polite">
           <div v-if="!messages.length" class="empty agent-welcome">
@@ -220,13 +241,13 @@ watch(() => route.query.patch, () => {
         <form class="chat-input" @submit.prevent="ask(input)">
           <textarea v-model="input" rows="2" placeholder="输入查询、分析或数据管理需求…" @keydown.enter.exact.prevent="ask(input)" />
           <button v-if="streaming" class="btn" type="button" @click="controller?.abort()">停止</button>
-          <button v-else class="btn btn-green" type="submit" :disabled="busy || !input.trim()">发送</button>
+          <button v-else class="btn btn-green" type="submit" :disabled="busy || !input.trim() || !modelReady || showModelConfig">发送</button>
         </form>
       </div>
       <aside>
         <div class="side-card">
           <h3>示例问题</h3>
-          <button v-for="question in suggestions" :key="question" class="q" :disabled="busy" @click="ask(question)">{{ question }}</button>
+          <button v-for="question in suggestions" :key="question" class="q" :disabled="busy || !modelReady || showModelConfig" @click="ask(question)">{{ question }}</button>
         </div>
         <div class="side-card">
           <h3>当前上下文</h3>
@@ -240,7 +261,9 @@ watch(() => route.query.patch, () => {
 </template>
 
 <style scoped>
-.agent-actions { display: flex; align-items: center; gap: 8px; }
+.agent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.model-config-button { background: #263d50; color: #c5d9e9; border: 1px solid #3e5b71; }
+.model-config-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .agent-select { max-width: 320px; height: 32px; background: #16202d; color: #c6d4df; border-color: #2a475e; padding: 0 8px; }
 .agent-welcome { padding: 48px 24px; }
 .agent-welcome h2 { color: #e6edf3; font-size: 23px; margin: 0 0 10px; }

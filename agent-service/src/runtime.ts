@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent'
 import { createTools, DataClient, type Emit, type ToolResult } from './tools.js'
+import { readSavedModel } from './model-settings.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 export const runtimeDir = resolve(process.env.AGENT_RUNTIME_DIR || join(root, 'runtime'))
@@ -22,18 +23,24 @@ export function validId(id: unknown): id is string {
 
 let modelPromise: ReturnType<typeof initModels> | undefined
 
+export function invalidateModelCache() {
+  modelPromise = undefined
+}
+
 async function initModels() {
   const agentDir = join(runtimeDir, 'pi')
   await mkdir(agentDir, { recursive: true })
-  const modelId = process.env.PI_MODEL || process.env.GRA_LLM_MODEL || 'deepseek-chat'
-  const provider = process.env.PI_MODEL_PROVIDER || 'project'
-  let modelsPath = process.env.PI_MODELS_PATH
-  if (!modelsPath && provider === 'project') {
-    modelsPath = join(agentDir, 'project-models.json')
-    await writeFile(modelsPath, JSON.stringify({ providers: { project: {
-      baseUrl: process.env.GRA_LLM_BASE_URL || 'https://api.deepseek.com/v1',
+  const saved = await readSavedModel(runtimeDir)
+  const modelId = saved?.model || process.env.PI_MODEL || process.env.GRA_LLM_MODEL || 'deepseek-chat'
+  const provider = saved ? 'web-model' : process.env.PI_MODEL_PROVIDER || 'project'
+  let modelsPath = saved ? undefined : process.env.PI_MODELS_PATH
+  if (saved || (!modelsPath && provider === 'project')) {
+    modelsPath = join(agentDir, saved ? 'web-models.json' : 'project-models.json')
+    if (saved) process.env.PI_WEB_MODEL_API_KEY = saved.api_key
+    await writeFile(modelsPath, JSON.stringify({ providers: { [provider]: {
+      baseUrl: saved?.endpoint || process.env.GRA_LLM_BASE_URL || 'https://api.deepseek.com/v1',
       api: 'openai-completions',
-      apiKey: process.env.GRA_LLM_API_KEY ? '$GRA_LLM_API_KEY' : '$DEEPSEEK_API_KEY',
+      apiKey: saved ? '$PI_WEB_MODEL_API_KEY' : process.env.GRA_LLM_API_KEY ? '$GRA_LLM_API_KEY' : '$DEEPSEEK_API_KEY',
       models: [{ id: modelId, name: modelId, reasoning: false, input: ['text'],
         contextWindow: Number(process.env.PI_CONTEXT_WINDOW || 64000),
         maxTokens: Number(process.env.PI_MAX_TOKENS || 8192),

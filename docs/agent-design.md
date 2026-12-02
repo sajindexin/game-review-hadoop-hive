@@ -260,6 +260,8 @@ data_service/runtime/
 | Web API | 用途 |
 | --- | --- |
 | `GET /api/agent/health` | 检查 Pi 服务状态 |
+| `GET /api/agent/model-config` | 查看模型名称、端点与密钥配置状态 |
+| `POST /api/agent/model-config` | 保存模型配置，下一次任务使用新配置 |
 | `POST /api/agent/stream` | 接收 `session_id`、`question`、可选 `appid` 和 `patch_id`，流式返回事件 |
 | `POST /api/agent/confirm` | 接收 `session_id`、`operation_id`、`approved`，返回确认处理结果 |
 | `GET /api/agent/artifacts/{id}` | 下载查询结果、图表和报告 |

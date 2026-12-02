@@ -541,7 +541,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         request = urlparse(self.path)
-        if request.path == "/api/agent/health" or re.fullmatch(
+        if request.path in ("/api/agent/health", "/api/agent/model-config") or re.fullmatch(
             r"/api/agent/(?:artifacts/[0-9a-f-]{36}|reports(?:/[0-9a-f-]{36})?)", request.path
         ):
             self._proxy_pi()
@@ -587,7 +587,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path in ("/api/agent/stream", "/api/agent/confirm") or re.fullmatch(
+        if path in ("/api/agent/stream", "/api/agent/confirm", "/api/agent/model-config") or re.fullmatch(
             r"/api/agent/reports/[0-9a-f-]{36}/(?:update|delete|export)", path
         ):
             self._proxy_pi()
@@ -633,6 +633,11 @@ class Handler(SimpleHTTPRequestHandler):
     def _proxy_pi(self):
         """Forward the domain Agent API, including its incremental SSE responses."""
         data = None
+        if urlparse(self.path).path == "/api/agent/model-config" and not re.fullmatch(
+            r"(?:127\.0\.0\.1|localhost)(?::\d+)?", self.headers.get("Host", ""), re.I
+        ):
+            self._send_json(403, {"error": "模型配置仅限本地工作台访问"})
+            return
         if self.command == "POST":
             if self.headers.get_content_type() != "application/json":
                 self._send_json(415, {"error": "Agent requests require application/json"})
