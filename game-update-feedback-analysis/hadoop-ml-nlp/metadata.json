@@ -1,0 +1,21 @@
+{
+  "original": "/datasets/agent/query-results/ml-nlp/20261202-defense-mx5ykip0",
+  "code": {
+    "steam_nlp_3cb819ba62af.pyz": "3cb819ba62afbd5a12cb5427055720656b7482761ab191b54f726b9af97a65ef",
+    "steam_ml_64d394560a26.pyz": "64d394560a26800af6dae74b26952e8d64f76ad41b85ab8755f8742c71c6fa22"
+  },
+  "runtimes": [
+    {
+      "archive": "py311_a4afb064b9d698.tar.gz",
+      "hdfs": "/datasets/agent/datasets/ml-job-runtime/py311_a4afb064b9d698.tar.gz",
+      "bytes": 14584957,
+      "sha256": "a4afb064b9d69802ad4750af996d8237f790a415473ee01790d103ff4fb02acb"
+    },
+    {
+      "archive": "ml_site_e4b7b5b2da0656.tar.gz",
+      "hdfs": "/datasets/agent/datasets/ml-job-runtime/ml_site_e4b7b5b2da0656.tar.gz",
+      "bytes": 91529357,
+      "sha256": "e4b7b5b2da06561a080d22f789c367ee19e7b2b186ef24ea82220fc0b08b05ea"
+    }
+  ]
+}

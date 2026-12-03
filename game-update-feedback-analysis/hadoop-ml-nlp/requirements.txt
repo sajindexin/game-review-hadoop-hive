@@ -1,0 +1,4 @@
+PyHive==0.7.0
+pure-sasl==0.6.2
+thrift==0.25.0
+thrift-sasl==0.4.3

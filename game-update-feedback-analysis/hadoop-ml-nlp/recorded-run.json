@@ -1,0 +1,32 @@
+{
+  "run_directory": "/datasets/agent/query-results/ml-nlp/20261202-defense-mx5ykip0",
+  "applications": {
+    "join": {
+      "id": "application_1796202605017_0013",
+      "final_status": "SUCCEEDED"
+    },
+    "train": {
+      "id": "application_1796202605017_0020",
+      "final_status": "SUCCEEDED"
+    },
+    "heldout_nlp": {
+      "id": "application_1796202605017_0014",
+      "final_status": "SUCCEEDED"
+    },
+    "window_nlp": {
+      "id": "application_1796202605017_0032",
+      "final_status": "SUCCEEDED"
+    }
+  },
+  "joined_labels": 619,
+  "train_reviews": 418,
+  "test_reviews": 192,
+  "test_f1": 0.8205128205128205,
+  "window_reviews": 6076,
+  "by_language": {
+    "en": 5160,
+    "zh-Hans": 872,
+    "zh-Hant": 44
+  },
+  "model_sha256": "bb2924e58c36e1ada5acfdfe86f524eb4df18687ec9c870fb29c7647b8330901"
+}
