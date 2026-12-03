@@ -147,7 +147,8 @@ def create_app(settings=None, *, hive=None, hdfs=None):
 
     @app.post("/hive/query")
     def query(body: Query):
-        return artifacts.query(body.sql, hive.query(body.sql))
+        rows, batch = hive.query_with_batch(body.sql)
+        return artifacts.query(body.sql, rows, batch=batch)
 
     @app.get("/hdfs/list")
     def list_directory(path: str):

@@ -57,7 +57,7 @@ class Artifacts:
         temporary.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         temporary.replace(directory / "metadata.json")
 
-    def query(self, sql, rows):
+    def query(self, sql, rows, *, batch="v1"):
         directory, meta = self.new("query.csv", "dataset")
         rows = jsonable_encoder(rows)
         columns = list(rows[0]) if rows else []
@@ -66,7 +66,7 @@ class Artifacts:
             writer.writeheader()
             writer.writerows(rows)
         (directory / "rows.json").write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-        meta = self.finish(directory, {**meta, "sql": sql, "row_count": len(rows), "columns": columns})
+        meta = self.finish(directory, {**meta, "sql": sql, "batch": batch, "row_count": len(rows), "columns": columns})
         preview = [
             {key: value[:1200] if isinstance(value, str) else value for key, value in row.items()}
             for row in rows[:30]

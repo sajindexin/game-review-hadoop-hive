@@ -8,8 +8,10 @@ from urllib.parse import parse_qs
 from . import dataset
 from .common import ApiError, get_hive
 from .home import HomeAPI
+from .nlp_overview import NlpOverview
 from .topics import TopicAPI
 from .versions import VersionAPI
+from hive_service.publication import enabled as publication_enabled, PublishedClient
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +66,7 @@ def home_etag(path: str) -> str | None:
     ETag 也可以直接由窗口推出。这样带 `If-None-Match` 的请求能在查询之前就返回 304，
     而不是先跑一遍 Hive 再告诉客户端"没变化"——首页首次查询要几秒，这个短路很值。
     """
-    if path not in ("/api/index", "/api/meta"):
+    if publication_enabled() or path not in ("/api/index", "/api/meta"):
         return None
     if HOME_SOURCE == "static":
         # 静态包内容随文件变化，没有时间戳可用，交给内容哈希
@@ -81,6 +83,13 @@ def _home_ttl() -> int:
 
 def _home(which: str) -> dict:
     global _last_failure
+
+    if publication_enabled():
+        client = PublishedClient(get_hive())
+        api = HomeAPI(lambda: client)
+        payload = api.index() if which == "index" else api.meta()
+        payload["source"]["batch"] = client.publication.batch if client.publication else "v1"
+        return payload
 
     if HOME_SOURCE == "static":
         return _static_home(which)
@@ -137,6 +146,11 @@ def dispatch_get(path: str, query: str = ""):
         return hive_health(), False
 
     if path == "/api/versions" or path.startswith("/api/versions/"):
+        if publication_enabled():
+            client = PublishedClient(get_hive())
+            payload = VersionAPI(lambda: client).get(path, query)
+            payload["batch"] = client.publication.batch if client.publication else "v1"
+            return payload, False
         return VersionAPI(get_hive).get(path, query), False
 
     if path == "/api/index" or path == "/api/meta":
@@ -145,14 +159,37 @@ def dispatch_get(path: str, query: str = ""):
         which = "index" if path == "/api/index" else "meta"
         return _home(which), True
 
-    # 第四部分：主题分析 / 情感统计 / 改动反馈（Hive 实时查询，不协商缓存）。
-    # 注意顺序：/api/nlp/topics、/api/nlp/items 两个静态端点必须先走 _STATIC_DATA_ROUTES，
-    # 这里只接 stats/、topics/trend、items/feedback、reviews 四组动态前缀。
+    # 主题分析的明细查询实时读取 Hive。概览和旧数据包接口在下方处理。
     if (path.startswith("/api/nlp/stats/")
             or path == "/api/nlp/topics/trend" or path.startswith("/api/nlp/topics/trend/")
             or path.startswith("/api/nlp/items/feedback")
             or path == "/api/nlp/reviews" or path.startswith("/api/nlp/reviews/")):
+        if publication_enabled():
+            client = PublishedClient(get_hive())
+            payload = TopicAPI(lambda: client).get(path, query)
+            payload["batch"] = client.publication.batch if client.publication else "v1"
+            return payload, False
         return TopicAPI(get_hive).get(path, query), False
+
+    if path in ("/api/nlp/overview", "/api/nlp/topics", "/api/nlp/items") and publication_enabled():
+        _check_query(path, query)
+        client = PublishedClient(get_hive())
+        overview = NlpOverview(client)
+        patches = overview.patches()
+        batch = client.publication.batch if client.publication else "v1"
+        if path == "/api/nlp/topics":
+            return {**overview.topics(patches), "batch": batch}, True
+        if path == "/api/nlp/items":
+            return {**overview.items(patches), "batch": batch}, True
+        index = HomeAPI(lambda: client).index()
+        index["source"]["batch"] = batch
+        return {"topics": overview.topics(patches), "items": overview.items(patches),
+                "index": index, "batch": batch}, True
+
+    if path == "/api/nlp/overview":
+        _check_query(path, query)
+        return {"topics": dataset.nlp_topics(), "items": dataset.nlp_items(),
+                "index": _home("index"), "batch": "v1"}, True
 
     handler = _STATIC_DATA_ROUTES.get(path)
     if handler is not None:
@@ -161,12 +198,20 @@ def dispatch_get(path: str, query: str = ""):
 
     if path == "/api/verified":
         params = _check_query(path, query)
+        if publication_enabled():
+            from .versions import EVIDENCE_COLUMNS
+            client = PublishedClient(get_hive())
+            filters = "patch_id = %s" if params.get("patch_id") else ""
+            return VersionAPI(lambda: client)._rows("verified_quotes", EVIDENCE_COLUMNS, filters,
+                                                   (params["patch_id"],) if filters else ()), False
         return dataset.verified(params.get("patch_id")), True
 
     m = _PATCH_ROUTE.match(path)
     if m:
         if query:
             raise ApiError(400, "invalid_request", "此接口不接受查询参数")
+        if publication_enabled():
+            raise ApiError(410, "legacy_route", "请使用 /api/versions/<patch_id>/page 查询当前批次")
         return dataset.patch(m.group(1)), True
 
     raise ApiError(404, "not_found", "接口不存在")

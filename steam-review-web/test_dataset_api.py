@@ -13,6 +13,7 @@ import json
 import re
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from backend import dataset
 from backend.common import ApiError
@@ -153,11 +154,10 @@ class RouteErrorTests(unittest.TestCase):
 
     def test_health_hive_not_cacheable(self):
         """健康检查是探活，不该被标成可缓存。"""
-        try:
+        hive = Mock()
+        hive.query.return_value = [{"ok": 1}]
+        with patch("backend.routes.get_hive", return_value=hive):
             _, cacheable = dispatch_get("/api/health/hive")
-        except ApiError:
-            # 没有 Hive 客户端时抛 503，同样不需要断言缓存标记
-            return
         self.assertFalse(cacheable)
 
 

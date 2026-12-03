@@ -70,7 +70,7 @@ export function createTools(client: DataClient, skillDir: string, emit: Emit, on
       (args, signal) => get('/hive/tables', args, signal)),
     tool('describe_table', 'Inspect actual Hive columns and types. Use a database.table name.',
       Type.Object({ table: field }), (args, signal) => get('/hive/schema', args, signal)),
-    tool('query_hive', 'Run one read-only Hive SELECT. Returns an actual row count, small preview and a downloadable CSV dataset ID. Aggregate in Hive; limit detailed rows.',
+    tool('query_hive', 'Run one read-only Hive SELECT against the current published dataset. Returns the batch ID, actual row count, small preview and a downloadable CSV dataset ID. Compare results from the same batch. Aggregate in Hive; limit detailed rows.',
       Type.Object({ sql: field }), (args, signal) => post('/hive/query', args, signal)),
     tool('list_hdfs', 'List a directory in HDFS.', Type.Object({ path: field }),
       (args, signal) => get('/hdfs/list', args, signal)),

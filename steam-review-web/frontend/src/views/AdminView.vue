@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { adminRequest, batchId, sendBatch, setSession } from '../api/admin.js'
 
 const enabled = ref(false), authenticated = ref(false), loading = ref(true)
@@ -13,6 +13,7 @@ const section = computed(() => trashView.value ? '/trash' : '/imports')
 const cleanInput = ref(null), nlpInput = ref(null), results = ref(null)
 const trashButton = ref(null)
 const nodes = ref(null), countBusy = ref(false), countError = ref('')
+const publication = ref(null), publicationError = ref(''), publicationBusy = ref('')
 const directoryState = ref('loading')
 let historyRequest = 0
 const files = computed(() => [...(clean.value ? [clean.value] : []), ...nlp.value])
@@ -221,6 +222,42 @@ async function exportCount() {
   }
 }
 
+async function loadPublication() {
+  const id = receipt.value?.id
+  publication.value = null
+  publicationError.value = ''
+  if (!id || receipt.value.inTrash) return
+  try {
+    const result = await adminRequest('/imports/' + id + '/publication')
+    if (receipt.value?.id === id && !receipt.value.inTrash) publication.value = result
+  } catch (e) {
+    if (receipt.value?.id === id) publicationError.value = e.message
+  }
+}
+watch(() => [receipt.value?.id, receipt.value?.inTrash], loadPublication)
+
+async function publishDataset(action) {
+  if (!receipt.value || detailBusy.value || sending.value) return
+  const id = receipt.value.id
+  if (action !== 'prepare' && !window.confirm(action === 'activate'
+    ? '将首页、版本、NLP 和问答切换到批次 ' + id + '？'
+    : '恢复使用原有 v1 数据仓库？')) return
+  publicationBusy.value = action
+  detailBusy.value = true
+  publicationError.value = ''
+  try {
+    const path = action === 'restore-v1' ? '/publication/restore-v1' : '/imports/' + id + '/' + action
+    await adminRequest(path, 'POST')
+    await loadPublication()
+  } catch (e) {
+    if (e.status === 401) report(e)
+    else publicationError.value = e.message
+  } finally {
+    publicationBusy.value = ''
+    detailBusy.value = false
+  }
+}
+
 function confirmDelete(action) {
   pending.value = action
   confirmBox.value.showModal()
@@ -346,9 +383,39 @@ async function changeBatch(action) {
           <details v-if="receipt.hiveCheck" class="hive-sql"><summary>展开 HDFS 回读的 JSON</summary><p><code>{{ receipt.checkPath }}</code></p><pre><code>{{ JSON.stringify(receipt.hiveCheck, null, 2) }}</code></pre></details>
           <details class="hive-sql"><summary>查看本次查询 SQL</summary><pre><code>{{ hiveSql }}</code></pre></details>
         </div>
+        <div v-if="!receipt.inTrash" class="count-check">
+          <div class="count-actions">
+            <div><h3>业务数据发布</h3><p>建表、核对评测与 NLP 行数，重算版本统计后发布。</p></div>
+            <button class="import-link" :disabled="detailBusy || sending" @click="loadPublication">刷新状态</button>
+          </div>
+          <p v-if="publicationError" class="admin-error" role="alert">{{ publicationError }}</p>
+          <p v-if="!publication && !publicationError" role="status">正在读取发布状态…</p>
+          <template v-if="publication">
+            <p v-if="!publication.enabled">Web 和 Agent 数据服务需设置 HIVE_DATASET_PUBLICATION=1。</p>
+            <template v-else>
+              <p>当前生效批次 <code>{{ publication.active_batch }}</code></p>
+              <div v-if="publication.missing.length">
+                <p>发布还需要以下数据集（CSV、CSV.GZ 或 Parquet）</p>
+                <ul><li v-for="name in publication.missing" :key="name"><code>{{ name }}</code></li></ul>
+              </div>
+              <div v-if="publication.prepared" class="count-result" role="status">
+                <strong>Hive 验收通过</strong>
+                <span>{{ publication.prepared.rows.reviews_v1.toLocaleString('zh-CN') }} 条评测 · {{ publication.prepared.patches }} 个版本</span>
+                <code>{{ publication.prepared.database }}</code>
+              </div>
+              <div class="batch-controls">
+                <button v-if="!publication.prepared" class="file-btn" :disabled="detailBusy || sending || publication.missing.length > 0" @click="publishDataset('prepare')">{{ publicationBusy === 'prepare' ? '建表并验收中…' : '建表并验收' }}</button>
+                <button v-if="publication.prepared && publication.active_batch !== receipt.id" class="file-btn" :disabled="detailBusy || sending" @click="publishDataset('activate')">发布此批次</button>
+                <span v-if="publication.active_batch === receipt.id" class="verified"><i></i> 已生效</span>
+                <button v-if="publication.active_batch !== 'v1'" class="import-link" :disabled="detailBusy || sending" @click="publishDataset('restore-v1')">切换回 v1</button>
+              </div>
+              <p v-if="publicationBusy === 'prepare'" role="status">Hive 正在计算版本统计和 NLP 汇总，完整数据的验收可能需要较长时间。</p>
+            </template>
+          </template>
+        </div>
         <div class="batch-controls">
           <button v-if="receipt.inTrash" class="file-btn" :disabled="detailBusy || sending" @click="changeBatch('restore')">恢复批次</button>
-          <button class="batch-delete" :disabled="detailBusy || sending" @click="confirmDelete(receipt.inTrash ? 'purge' : 'trash')">{{ receipt.inTrash ? '永久删除' : '删除批次' }}</button>
+          <button class="batch-delete" :disabled="detailBusy || sending || !!publication?.prepared" @click="confirmDelete(receipt.inTrash ? 'purge' : 'trash')">{{ receipt.inTrash ? '永久删除' : '删除批次' }}</button>
         </div>
       </section>
       <dialog ref="confirmBox" class="confirm-batch" aria-labelledby="delete-heading" aria-describedby="delete-id delete-description" @close="pending = ''">

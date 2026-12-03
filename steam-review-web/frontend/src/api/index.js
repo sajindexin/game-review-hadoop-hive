@@ -57,6 +57,8 @@ export const loadNlpTopics = () => getJson('/api/nlp/topics')
 
 export const loadNlpItems = () => getJson('/api/nlp/items')
 
+export const loadNlpOverview = () => getJson('/api/nlp/overview')
+
 /* 已复核引文：传 patchId 只取该版本（约 31 KB），不传则全量（约 400 KB）。
    这份数据缺失不该让整页失败，调用方拿到空数组即可。 */
 export const loadVerified = async (patchId) => {

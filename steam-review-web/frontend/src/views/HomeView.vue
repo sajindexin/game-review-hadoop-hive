@@ -169,14 +169,14 @@ const emptyTableText = computed(() =>
 
 const sourceLabel = computed(() => {
   const engine = data.value?.source?.engine
-  if (engine === 'hive') return 'Hive'
+  if (engine === 'hive') return data.value.source.batch ? 'Hive · ' + data.value.source.batch : 'Hive'
   if (engine === 'static') return isFallback.value ? '静态包（Hive 不可用）' : '静态包'
   return '未知来源'
 })
 </script>
 
 <template>
-  <SubNav :items="navItems" :meta="keyword ? `筛选：${keyword}` : '数据更新于 2026.11.24'" />
+  <SubNav :items="navItems" :meta="keyword ? `筛选：${keyword}` : sourceLabel" />
 
   <main class="wrap">
     <div v-if="error" class="empty" style="margin-top: 40px">数据加载失败：{{ error }}</div>

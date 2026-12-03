@@ -237,6 +237,10 @@ watch(
           limit: REVIEW_PAGE_SIZE,
         })
         if (stale) return
+        if (result.batch && result.batch !== patch.value?.batch) {
+          reviewError.value = '数据批次已切换，请刷新版本详情后继续查看评测。'
+          return
+        }
         reviewResult.value = result
         reviewLanguages.value = ['all', ...result.available_language_groups.filter((code) => code !== 'all')]
       } catch (e) {
@@ -274,7 +278,7 @@ const askLink = (q) =>
 /* ------------------------------------------------------------ 导航与标签 */
 
 const gameVersionCount = computed(() => {
-  return patch.value ? `${patch.value.game_version_count} 个版本窗口` : ''
+  return patch.value ? `${patch.value.game_version_count} 个版本窗口${patch.value.batch ? ' · ' + patch.value.batch : ''}` : ''
 })
 
 const navItems = computed(() => [

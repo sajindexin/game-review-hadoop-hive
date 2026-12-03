@@ -91,6 +91,8 @@ class Admin:
             return {"authenticated": False}
         if method == "GET" and path == "/api/admin/cluster":
             return self.store.fs.node_counts()
+        if method == "POST" and path == "/api/admin/publication/restore-v1":
+            return self.store.publication("v1", "activate")
         if method == "GET" and path in {"/api/admin/imports", "/api/admin/trash"}:
             return {"batches": self.store.history(path.endswith("/trash"))}
         parts = path.removeprefix("/api/admin/").split("/")
@@ -98,6 +100,10 @@ class Admin:
             batch = parts[1]
             in_trash = parts[0] == "trash"
             if len(parts) == 3:
+                if not in_trash and parts[2] == "publication" and method == "GET":
+                    return self.store.publication(batch, "status")
+                if not in_trash and parts[2] in {"prepare", "activate"} and method == "POST":
+                    return self.store.publication(batch, parts[2])
                 if not in_trash and parts[2] == "count" and method == "POST":
                     return self.store.export_count(batch)
                 if in_trash and parts[2] == "restore" and method == "POST":

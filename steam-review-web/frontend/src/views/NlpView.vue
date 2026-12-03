@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import SubNav from '../components/SubNav.vue'
 import GameArtwork from '../components/GameArtwork.vue'
-import { loadIndex, loadNlpItems, loadNlpTopics } from '../api'
+import { loadNlpOverview } from '../api'
 import { fmtDate, fmtInt } from '../lib/format'
 
 const route = useRoute()
@@ -11,6 +11,7 @@ const route = useRoute()
 const T = ref(null)
 const I = ref(null)
 const INDEX = ref(null)
+const batch = ref('')
 const loading = ref(true)
 const error = ref('')
 
@@ -37,10 +38,11 @@ const totalOf = (v) => (v.positive || 0) + (v.negative || 0) + (v.neutral || 0)
 
 onMounted(async () => {
   try {
-    const [topics, items, index] = await Promise.all([loadNlpTopics(), loadNlpItems(), loadIndex()])
+    const { topics, items, index, batch: activeBatch } = await loadNlpOverview()
     T.value = topics
     I.value = items
     INDEX.value = index
+    batch.value = activeBatch
   } catch (e) {
     error.value = e.message
     loading.value = false
@@ -170,7 +172,7 @@ const topicRows = computed(() => {
   return rows
 })
 
-const topicMax = computed(() => (topicRows.value.length ? topicRows.value[0].total : 1))
+const topicMax = computed(() => Math.max(1, ...topicRows.value.map(row => row.total)))
 
 const topicSubText = computed(() => {
   const grand = topicRows.value.reduce((s, r) => s + r.total, 0)
@@ -259,7 +261,7 @@ const navItems = [
 </script>
 
 <template>
-  <SubNav :items="navItems" meta="数据更新于 2026.11.27" />
+  <SubNav :items="navItems" :meta="batch ? '数据批次 ' + batch : ''" />
 
   <main class="wrap">
     <div v-if="error" class="empty" style="margin-top: 40px">NLP 数据加载失败：{{ error }}</div>
@@ -272,7 +274,7 @@ const navItems = [
           <p>
             第一层把每条评论拆到 11 类通用主题，标注正 / 负 /
             中性；第二层把同一批评论关联到 75 项官方改动。
-            两个层级都支持按游戏、版本、语种、更新阶段筛选。
+            通用主题支持游戏、版本、语种和更新阶段筛选，官方改动按游戏和版本汇总。
           </p>
         </div>
         <div class="nlp-hero-stat">
@@ -450,8 +452,7 @@ const navItems = [
 
       <div class="panel">
         <div class="nlp-note">
-          条目情感统计合计 <b>{{ fmtInt(itemTotalAll) }}</b> 条，以中文评论为主（1,585 / 1,593，英文仅 8
-          条），因此<b>不提供语种细分</b>；「窗口内」指命中该条目的评论落在其所属版本的前后 14 天窗口内。
+          条目情感统计合计 <b>{{ fmtInt(itemTotalAll) }}</b> 条。「窗口内」指命中该条目的评论落在其所属版本的前后 14 天窗口内。
         </div>
         <div class="table-scroll">
           <table id="itemTable" class="table">
@@ -518,7 +519,7 @@ const navItems = [
               {{ fmtInt(methodSources.en) }} 行，分两套规则词表分别标注； 英文结果不覆盖俄语、日语等其它语种。
             </li>
             <li>
-              <b>阶段口径</b>：选定具体版本时按该版本窗口切分；不选版本时展示全时间线（2010–2026），两者不可直接对比样本量。
+              <b>阶段口径</b>：选定具体版本时按该版本窗口切分；不选版本时展示当前批次的全时间线。
             </li>
             <li>
               <b>中性偏多</b>：规则标注要求命中情感词才判正/负，只提到主题但无明确褒贬的评论记为中性，因此中性占比天然偏高。

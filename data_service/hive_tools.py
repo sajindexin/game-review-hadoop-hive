@@ -6,6 +6,7 @@ import sqlglot
 from sqlglot import exp
 
 from hive_service.client import get_hive_client
+from hive_service.publication import TABLES, current, enabled
 from .config import Settings
 
 
@@ -84,26 +85,64 @@ class HiveTools:
         self.client_factory = client_factory
 
     def databases(self):
-        rows = self.client_factory().query("SHOW DATABASES")
-        return [name for row in rows for name in row.values() if str(name).lower() in self.settings.databases]
+        client = self.client_factory()
+        publication = current(client)
+        rows = client.query("SHOW DATABASES")
+        return [name for row in rows for name in row.values()
+                if str(name).lower() in self.settings.databases
+                and (not publication or str(name).lower() not in {"game_review_upload", "game_review_raw"})]
+
+    @staticmethod
+    def target(publication, db, table):
+        if publication and db.lower() in {"game_review_upload", "game_review_raw"}:
+            raise ValueError("Historical delivery tables are unavailable while an upload batch is active")
+        return publication.target(db, table) if publication else (db, table)
 
     def tables(self, database: str):
         if database.lower() not in self.settings.databases:
             raise ValueError("Database is outside the accessible databases")
-        return self.client_factory().query(f"SHOW TABLES IN {identifier(database)}")
+        client = self.client_factory()
+        publication = current(client)
+        if publication and database.lower() in TABLES:
+            return [{"tab_name": table} for table in sorted(publication.tables(database.lower()))]
+        self.target(publication, database, "")
+        return client.query(f"SHOW TABLES IN {identifier(database)}")
 
     def schema(self, table: str):
-        return self.client_factory().query(f"DESCRIBE {table_name(table, self.settings)}")
+        table_name(table, self.settings)
+        client = self.client_factory()
+        target = self.target(current(client), *table.split("."))
+        return client.query("DESCRIBE " + ".".join(map(identifier, target)))
 
     def query(self, sql: str):
+        return self.query_with_batch(sql)[0]
+
+    def query_with_batch(self, sql: str):
         sql = read_sql(sql, self.settings)
-        return self.client_factory().query(sql, max_rows=self.settings.max_rows)
+        client = self.client_factory()
+        publication = current(client)
+        if publication:
+            tree = sqlglot.parse_one(sql, read="hive")
+            for table in tree.find_all(exp.Table):
+                if table.db:
+                    database, name = self.target(publication, table.db, table.name)
+                    table.set("db", exp.to_identifier(database, quoted=True))
+                    table.set("this", exp.to_identifier(name, quoted=True))
+            for column in tree.find_all(exp.Column):
+                if column.db and column.table and column.db.lower() in TABLES:
+                    database, _ = self.target(publication, column.db, column.table)
+                    column.set("db", exp.to_identifier(database, quoted=True))
+            sql = tree.sql(dialect="hive")
+        return client.query(sql, max_rows=self.settings.max_rows), publication.batch if publication else "v1"
 
     def prepare(self, operation: dict):
+        db = operation["table"].split(".")[0].lower()
+        if db.startswith("steam_batch_") or (enabled() and (db in TABLES or db in {"game_review_raw", "game_review_upload"})):
+            raise ValueError("Business dataset tables are managed by the administrator publisher")
         sql, params = mutation_sql(operation, self.settings)
         return {"sql": sql, "parameters": params}
 
     def mutate(self, operation: dict):
-        sql, params = mutation_sql(operation, self.settings)
-        self.client_factory().execute(sql, params)
+        prepared = self.prepare(operation)
+        self.client_factory().execute(prepared["sql"], prepared["parameters"])
         return {"status": "completed", "table": operation["table"], "action": operation["action"]}

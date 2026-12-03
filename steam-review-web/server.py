@@ -601,6 +601,10 @@ class Handler(SimpleHTTPRequestHandler):
         if path != "/api/ask":
             self.send_error(404)
             return
+        from hive_service.publication import enabled as publication_enabled
+        if publication_enabled():
+            self._send_json(410, {"error": {"message": "请使用 /api/agent/stream 查询当前发布批次"}})
+            return
         length = int(self.headers.get("Content-Length") or 0)
         try:
             payload = json.loads(self.rfile.read(length) or b"{}")
@@ -733,6 +737,10 @@ def main():
         help="首页数据源：auto 先查 Hive 失败回退静态包（默认）；hive 只查 Hive；static 只读打包数据",
     )
     args = ap.parse_args()
+    if args.data_source == "static":
+        os.environ["HIVE_DATASET_PUBLICATION"] = "0"
+    from hive_service.publication import enabled as publication_enabled
+
     ADMIN = Admin.from_env()
     AGENT_BASE = (args.agent_base or "").strip() or None
     PI_AGENT_BASE = args.pi_agent_base
@@ -746,20 +754,24 @@ def main():
 
     mimetypes.add_type("application/javascript", ".js")
     srv = ThreadingHTTPServer((args.bind, args.port), Handler)
-    idx = load_index()
     print(f"服务已启动： http://127.0.0.1:{args.port}/")
     print(f"前端：       Vue 3 构建产物（{SITE}）")
     print(f"问答接口：   POST http://127.0.0.1:{args.port}/api/agent/stream")
     print(f"Pi Agent：   {PI_AGENT_BASE}")
     print(f"Hive 检查：  GET http://127.0.0.1:{args.port}/api/health/hive")
-    print(f"首页数据源：  {args.data_source}" + {
+    source_description = "（与 Agent 共用当前生效批次）" if publication_enabled() else {
         "auto": "（先查 Hive，不可用时回退静态包并在响应里标注）",
         "hive": "（只查 Hive，失败直接报错）",
         "static": "（只读 data/ 打包数据，不连 Hive）",
-    }[args.data_source])
+    }[args.data_source]
+    print(f"首页数据源：  {args.data_source}" + source_description)
     if args.data_source != "static":
         print(f"Hive 地址：  {os.environ.get('HIVE_HOST', '(未设置)')}:{os.environ.get('HIVE_PORT', '10000')}")
-    print(f"数据：       {idx['source']['games']} 款游戏 / {idx['source']['patches']} 个版本（静态包）")
+    if publication_enabled():
+        print("数据：       Hive 当前生效批次（管理员发布后自动切换）")
+    else:
+        idx = load_index()
+        print(f"数据：       {idx['source']['games']} 款游戏 / {idx['source']['patches']} 个版本（静态包）")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

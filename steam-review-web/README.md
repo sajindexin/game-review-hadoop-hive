@@ -21,6 +21,8 @@ $env:HIVE_HOST = 'hive.hujiayuan.com'
 $env:HIVE_PORT = '10000'
 $env:HIVE_USERNAME = 'hive'
 $env:HIVE_AUTH = 'NONE'
+$env:HIVE_DATASET_PUBLICATION = '1'
+$env:HIVE_QUERY_TIMEOUT = '600'
 python server.py --port 8077 --data-source hive
 ```
 
@@ -32,6 +34,38 @@ python server.py --port 8077 --data-source hive
 2. 点击「导入到 HDFS」。服务端逐文件检查字段与记录数，写入独立批次，回读 DataNode 的文件并对比 SHA-256，再发布目录。HDFS 批次下包含 `reviews/`、各数据集独立的 `nlp/` 子目录及 `manifest.json`。
 3. 打开导入记录，点击「在 HDFS 中查看」核对 NameNode 原生目录。点击「查 Hive 并导出 JSON」，服务通过 HiveServer2 建立会话临时外表，按 `INPUT__FILE__NAME` 汇总行数。输入路径和记录数均核对通过后，结果保存到 `HDFS_QUERY_RESULTS_ROOT/<批次号>_hive-count.json`，包含实际输入文件、Hive 行数、SHA-256 和 SQL。点击回执中的链接可打开对应的 HDFS 目录。已有批次保存在 `checks/hive-count.json` 的结果也可以打开。
 4. 「删除批次」将数据目录与相应的查询结果分别移入各自的 `.trash/`。「恢复批次」将两者移回原路径。「永久删除」对已在回收站且经确认的演示批次执行。Hive 外部表按其 LOCATION 读取文件。
+
+### 将导入批次发布给业务页面
+
+连接 Hive 时默认启用批次发布。Web 后端和 [Pi Agent 数据工具服务](../docs/pi-agent.md) 都应连接同一个 HiveServer2，并使用 `HIVE_DATASET_PUBLICATION=1`。管理员运行账号需要在 Hive 中创建独立批次数据库、外部表、ORC 表和视图的权限，以及修改 `game_review_upload.active_dataset` 视图的权限。
+
+发布需要以下六份输入。NLP 文件可以使用 `.csv`、`.csv.gz` 或 `.parquet`。
+
+| 数据集 | 用途 |
+| --- | --- |
+| `cleaned_reviews.parquet` | 清洗评测、原文及版本窗口统计 |
+| `topic_sentiment_detail` | 中文主题情感明细 |
+| `topic_sentiment_detail_en` | 英文主题情感明细 |
+| `topic_sentiment_review_summary` | 中文评测级情感汇总 |
+| `topic_sentiment_review_summary_en` | 英文评测级情感汇总 |
+| `item_sentiment_detail` | 官方改动关联及情感明细 |
+
+可选上传中文 RBT3 的 `topic_sentiment_detail_rbt3` 与 `topic_sentiment_review_summary_rbt3`，两份需同时提供。主题分布、改动分布和窗口汇总由明细重新计算。原始上传文件继续保存在 HDFS。当前版本与改动目录来自已有的 Hive 维表（26 个版本、75 项改动），新增版本需要先更新目录。
+
+1. 完成 HDFS 上传，在批次回执中点击「建表并验收」。服务回读文件校验 SHA-256，将 NLP 数据流式转换为 Parquet，并在 `steam_batch_<批次号>` 数据库注册外部表。
+2. Hive 核对行数、评测 ID 唯一性、NLP 与清洗评测的语种和日期、主题明细与汇总以及改动条目归属。通过后计算逐日、分阶段、更新前后对比和条目窗口统计。已有复核引文只保留与该批次评测时间、语言、推荐状态、证据文本一致的记录。完整数据的 Hive 作业需要较长时间，终端日志会显示正在处理的表。
+3. 验收回执写入批次 HDFS 目录的 `checks/publication.json`，此时还没有切换页面数据。点击「发布此批次」后，单次更新 Hive 的 `game_review_upload.active_dataset` 视图。
+4. 刷新首页、版本详情和 NLP 页面可看到生效批次 ID。评测列表按同一批次查询。Pi Agent 的表发现、结构查询和 SQL 查询也解析当前发布批次，查询工件记录批次 ID。原有 v1 数据可通过「切换回 v1」恢复，也可重新发布已验收的历史批次。
+
+发布过程使用单一管理员 Web 服务串行执行。验收失败时可以重试该批次，已验收的批次保留以支持回滚及进行中的查询。已发布数据在 Hive 查询失败时显示错误，避免静态旧数据混入。Hive 不可用时可通过 `--data-source static` 进入离线首页演示模式。
+
+| 验收接口 | 预期结果 |
+| --- | --- |
+| `GET /api/index` | `source.batch` 为当前批次，逐游戏评测数重新统计 |
+| `GET /api/versions/<patch_id>/page` | `batch` 一致，每个语种组有 29 日统计 |
+| `GET /api/versions/<patch_id>/reviews` | `batch` 一致，筛选及分页使用该批评测 |
+| `GET /api/nlp/overview` | `batch` 一致，返回主题、改动及版本目录 |
+| 数据工具服务 `POST /hive/query` | SQL 使用当前批次对应的 Hive 表，结果包含 `batch` |
 
 ## 目录
 
@@ -136,6 +170,7 @@ $env:HIVE_DATABASE = 'default'
 $env:HIVE_AUTH = 'NONE'
 $env:HIVE_CONNECT_TIMEOUT = '45'
 $env:HIVE_QUERY_TIMEOUT = '140'
+$env:HIVE_DATASET_PUBLICATION = '1'
 uv run --locked python steam-review-web/server.py --port 8021 --data-source hive
 ```
 
@@ -150,7 +185,7 @@ $page.changes | Select-Object item_id, zh_rule_hits, verified_quote_count
 
 健康检查返回 `ok`，版本数据来源返回 `hive`。打开 [星露谷物语 1.5 版本详情](http://127.0.0.1:8021/patch/sdv_20201221_15)，可以切换语种、展开改动引文及翻阅评测。若接口返回 503，先在运行服务的终端检查上述环境变量及 `Test-NetConnection hive.hujiayuan.com -Port 10000`。新部署的集群还需安装下文的改动统计视图。
 
-完整演示使用 `--data-source hive`，首页和版本详情页直接读共享 Hive。默认的 `--data-source auto` 优先查询 Hive，连接失败时首页使用已发布的数据包。单独演示离线首页可指定 `--data-source static`。[首页接入 Hive 说明](docs/首页接入Hive说明.md)
+完整演示使用 `--data-source hive`，首页、版本详情与 NLP 页面直接读共享 Hive。批次发布启用时，查询失败会显示错误。关闭批次发布（`HIVE_DATASET_PUBLICATION=0`）后，旧的 `--data-source auto` 支持首页静态回退。单独演示离线首页可指定 `--data-source static`。[首页接入 Hive 说明](docs/首页接入Hive说明.md)
 
 ### 修改前端源码
 
@@ -218,7 +253,7 @@ beeline -u 'jdbc:hive2://hive.hujiayuan.com:10000/default' -n hive -f steam-revi
 - `appid` 为可选过滤条件：省略时聚合全部游戏（与第一部分 `/api/versions` 目录口径一致），返回中的 `appid` 为 `null`。
 - `aspect` 为 11 类主题 ID：content / level_design / multiplayer / graphics / performance / story / controls / monetization / cheating / audio / community；`sentiment` 为 positive / negative / neutral。输入错误 400，条目不存在或不属于该游戏 404。
 - `lang=en` 时自动切换英文结果表（`topic_sentiment_detail_en` 等）。中文与英文结果表均为**规则弱标注口径**；中文 RBT3 模型口径的结果表不通过本接口提供，避免与弱标注统计混淆。
-- 页面已在用的静态端点 `GET /api/nlp/topics`、`GET /api/nlp/items` 保持不变（离线数据包，可协商缓存）。
+- `GET /api/nlp/overview` 一次返回同批次主题、改动和游戏目录。原有 `GET /api/nlp/topics`、`GET /api/nlp/items` 在发布模式中也查询 Hive，关闭发布模式时使用离线包。
 
 - `language_group` 默认 `all`。推荐率取 0–1 的比例，分母为零时返回 `null`。`change_percentage_points` 采用 Hive 表原精度，星露谷物语 1.5 的全语种前后差显示为 `+0.96` 个百分点。
 - 引文 `phase=all` 查询完整复核库。指定 `before`、`release` 或 `after` 时，按所选阶段的编辑时间截止规则筛选。`chinese` 汇总简中和繁中。`available` 为筛选后的总数，`offset` 默认 0，`limit` 默认 100、最大 500。

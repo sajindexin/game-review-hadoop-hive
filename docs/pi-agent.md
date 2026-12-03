@@ -35,6 +35,7 @@ $env:HIVE_PORT = '10000'
 $env:HIVE_USERNAME = 'hive'
 $env:HIVE_CONNECT_TIMEOUT = '45'
 $env:HIVE_QUERY_TIMEOUT = '140'
+$env:HIVE_DATASET_PUBLICATION = '1'
 uv run --extra agent --locked uvicorn data_service.api:create_app --factory --host 127.0.0.1 --port 8100
 ```
 
@@ -56,10 +57,13 @@ npm --prefix agent-service start
 $env:HIVE_HOST = 'hive.hujiayuan.com'
 $env:HIVE_PORT = '10000'
 $env:HIVE_USERNAME = 'hive'
+$env:HIVE_DATASET_PUBLICATION = '1'
 uv run --extra agent --locked python steam-review-web/server.py --port 8077 --data-source hive
 ```
 
 打开 [Agent 问答工作台](http://127.0.0.1:8077/ask)。集群维护期间可使用 `--data-source static` 演示网页，Agent 的 Hive 工具仍连接所配置的真实 Hive。开发模式可另开 Vite 服务，转发到 8077。
+
+Web 和数据工具服务读取同一个 Hive 生效批次视图 `game_review_upload.active_dataset`。管理员发布后，Agent 无需重建本地索引即可通过逻辑表名访问当前批次的评测、版本统计以及 NLP 数据。每次 Hive 查询返回 `batch` 字段，并写入查询工件元数据。生效批次未生成的历史模型候选表不会出现在可查询的业务表列表中。
 
 ### 网页模型配置
 
@@ -81,7 +85,7 @@ uv run --extra agent --locked python steam-review-web/server.py --port 8077 --da
 
 Pi 使用 `agent-service/skills/` 中的三个业务技能，分别提供反馈分析、报告生成和数据管理方法，通过 `load_skill` 工具加载。
 
-网页 `/ask` 使用新的 `/api/agent/stream` 和 `/api/agent/confirm` 接口。以前的 `/api/ask` 及 `agent-retrieval/` 保留为历史接口和模块，新工作台无需启动检索服务或构建向量索引。
+网页 `/ask` 使用 `/api/agent/stream` 和 `/api/agent/confirm` 接口。以前的 `/api/ask` 在关闭批次发布的模式中保留，`agent-retrieval/` 为历史模块。新工作台无需启动检索服务或构建向量索引。
 
 问答过程中按顺序显示工具调用。展开单条记录可查看工具名称、调用参数（Hive 查询显示 SQL）、返回结果或错误，以及实际执行耗时。参数和结果采用有限长度的文本预览，超长内容会标记截断，查询结果仍可通过生成的文件完整下载。
 

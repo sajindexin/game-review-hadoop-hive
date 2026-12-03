@@ -233,6 +233,8 @@ class ImportStore:
             from_trash = operation in {"restore", "purge"}
             source = self.batch_path(batch, from_trash)
             self.receipt(batch, from_trash)
+            if operation in {"trash", "purge"} and self.exists(source + "/checks/publication.json"):
+                raise ImportProblem(409, "已验收的发布批次需要保留供历史查询和回滚使用")
             if operation == "purge":
                 if self.results_root:
                     result = self.count_path(batch, True)
@@ -270,6 +272,20 @@ class ImportStore:
             if operation == "purge":
                 return {"id": batch, "removed": source}
             return self.receipt(batch, to_trash)
+        finally:
+            self.writer.release()
+
+    def publication(self, batch, operation):
+        from . import publication
+
+        if operation == "status":
+            return publication.status(self, self.receipt(batch))
+        if not self.writer.acquire(blocking=False):
+            raise ImportProblem(409, "有批次正在写入，请稍后再试")
+        try:
+            if operation == "prepare":
+                return publication.prepare(self, batch)
+            return publication.activate(self, batch)
         finally:
             self.writer.release()
 
