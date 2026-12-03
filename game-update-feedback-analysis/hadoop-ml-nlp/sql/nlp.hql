@@ -1,0 +1,6 @@
+INSERT OVERWRITE DIRECTORY 'hdfs://namenode:8020${hivevar:run_root}/nlp-holdout'
+SELECT TRANSFORM(r.appid,r.review_id,r.language_std,r.origin,r.body64)
+USING './py311_a4afb064b9d698.tar.gz/python/bin/python3.11 steam_nlp_3cb819ba62af.pyz' AS (record string)
+FROM (SELECT appid, review_id, language_std, INPUT__FILE__NAME AS origin,
+       base64(encode(review_text,'UTF-8')) AS body64
+      FROM game_reviews.reviews_v1 WHERE review_id IN ('116140743', '116363849', '124213489', '136187491', '14223845', '144895705', '14557605', '146594475', '151238254', '152381670', '153697547', '16179868', '162190346', '167991944', '171286598', '175109051', '175172647', '176498174', '180355505', '180498193', '183854005', '194058294', '213095281', '213515832', '215450769', '217616460', '221057071', '236982044', '238656526', '27388670', '29291629', '30357837', '31681851', '33897874', '35967412', '36568641', '42739290', '45131933', '45486612', '46354563', '48876866', '50620752', '61789323', '63272414', '77286282', '81016193', '8907998', '96411999')) r
